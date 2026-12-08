@@ -1,3 +1,10 @@
+# [0.3.0](https://github.com/Moonbase-sh/moonbase-rs/compare/v0.2.0...v0.3.0) (2026-12-08)
+
+
+### Features
+
+* verify license key sets and post-quantum license tokens ([#7](https://github.com/Moonbase-sh/moonbase-rs/issues/7)) ([d007fba](https://github.com/Moonbase-sh/moonbase-rs/commit/d007fbaf5876aa88479c1db31cbfd4ebd20ca86e))
+
 # [0.2.0](https://github.com/Moonbase-sh/moonbase-rs/compare/v0.1.2...v0.2.0) (2026-11-23)
 
 
