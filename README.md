@@ -28,7 +28,7 @@ the same error model and the same cross-SDK device id.
 
 | | What it is | Where |
 | --- | --- | --- |
-| **`moonbase`** | The core SDK: activation, polling, local RS256 validation, offline licenses, revocation, trials, update checks, pluggable storage and HTTP. No framework. | [`crates/moonbase/`](crates/moonbase/) |
+| **`moonbase`** | The core SDK: activation, polling, local RSA and post-quantum validation, offline licenses, revocation, trials, update checks, pluggable storage and HTTP. No framework. | [`crates/moonbase/`](crates/moonbase/) |
 | **`tauri-plugin-moonbase`** | A Tauri 2 plugin built on the core: a themeable activation window from the "Solstice Activation" design (the same one the JUCE module uses), an activation controller with commands and a state event, and Rust-side feature gating. | [`crates/tauri-plugin-moonbase/`](crates/tauri-plugin-moonbase/) |
 | **Aurora** | A Tauri example app using the plugin's window, wired to Moonbase's public demo store so it activates out of the box. | [`examples/tauri-app/`](examples/tauri-app/) |
 
@@ -58,10 +58,10 @@ moonbase = "0.2"
 ```rust
 use moonbase::{ActivationMethod, FileLicenseStore, Licensing, LicensingOptions};
 
-let licensing = Licensing::builder(LicensingOptions::new(
+let licensing = Licensing::builder(LicensingOptions::with_key_set(
     "https://your-tenant.moonbase.sh",
     "your-product",
-    PUBLIC_KEY_PEM,
+    KEY_SET, // from Account settings > Developer
 ))
 .store(FileLicenseStore::new(license_path))
 .build()?;
@@ -78,7 +78,7 @@ the next launch `load_and_validate()`: [core SDK guide](docs/core-sdk.md).
 tauri::Builder::default()
     .plugin(tauri_plugin_opener::init())
     .plugin(
-        tauri_plugin_moonbase::Builder::new(ENDPOINT, PRODUCT_ID, PUBLIC_KEY)
+        tauri_plugin_moonbase::Builder::with_key_set(ENDPOINT, PRODUCT_ID, KEY_SET)
             .ui(UiConfig::new().product_name("Solstice").manufacturer_name("Helio Audio").accent("#186cdc"))
             .build(),
     )
@@ -118,6 +118,8 @@ browser. See [`examples/tauri-app/`](examples/tauri-app/).
 - **Local-first validation.** Signature, audience, issuer, device and expiry are
   checked in-process. The API is contacted at most every few minutes, and a
   configurable grace period keeps an app working through an outage.
+- **Post-quantum ready.** Licenses signed with `ML-DSA-65-ES384` or `ML-DSA-44-ES256`
+  validate alongside RSA ones, against your account's key set.
 - **Cross-SDK device identity.** A SHA-256 of stable native hardware identifiers,
   per the shared fingerprint spec, verified against its conformance vectors and
   against `@moonbase.sh/licensing` on real hardware. No subprocess, no root-only file.

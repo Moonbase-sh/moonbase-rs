@@ -20,7 +20,8 @@ use tauri_plugin_moonbase::UiConfig;
 tauri::Builder::default()
     .plugin(tauri_plugin_opener::init())
     .plugin(
-        tauri_plugin_moonbase::Builder::new(ENDPOINT, PRODUCT_ID, PUBLIC_KEY)
+        // KEY_SET: from Account settings > Developer
+        tauri_plugin_moonbase::Builder::with_key_set(ENDPOINT, PRODUCT_ID, KEY_SET)
             .ui(UiConfig::new()
                 .product_name("Solstice")
                 .manufacturer_name("Helio Audio")

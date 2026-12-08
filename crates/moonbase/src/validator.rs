@@ -1,15 +1,17 @@
-//! Local RS256 license validation.
+//! Local license validation: the token's signature (RS256 or a post-quantum
+//! composite), audience, issuer, claims, expiry and device binding.
 
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde_json::{Map, Value};
 
-use crate::crypto::{RsaPublicKey, base64url_decode};
+use crate::crypto::base64url_decode;
 use crate::device_id::DeviceIdResolver;
 use crate::error::{Error, Result};
 use crate::fingerprint_spec::{DeviceIdSource, DeviceIdStamp, parse_device_id_stamp};
 use crate::release_access::{ReleaseAccess, ReleaseNotCovered};
+use crate::signing::{SigningKeySet, is_supported_algorithm};
 use crate::sub_product::sub_products_from_claim;
 use crate::time::{from_epoch_seconds, from_epoch_seconds_clamped, parse_iso8601_utc};
 use crate::types::{ActivationMethod, License, LicensingOptions, Product, User};
@@ -259,7 +261,7 @@ pub struct LicenseValidator {
     application_version: Option<String>,
     enforce_release_access: bool,
     device_ids: Arc<dyn DeviceIdResolver>,
-    key: RsaPublicKey,
+    keys: SigningKeySet,
 }
 
 impl LicenseValidator {
@@ -270,8 +272,14 @@ impl LicenseValidator {
             application_version: options.application_version.clone(),
             enforce_release_access: options.enforce_release_access,
             device_ids,
-            key: RsaPublicKey::parse(&options.public_key)?,
+            keys: SigningKeySet::new(&options.public_key, options.key_set.as_deref())?,
         })
+    }
+
+    /// The `kid`s of the keys in the configured key set this version can verify
+    /// with, for Moonbase to sign what it sends back with one of them.
+    pub(crate) fn key_ids(&self) -> Vec<String> {
+        self.keys.key_ids()
     }
 
     /// Check a token on the device, with no network: its signature, audience,
@@ -329,18 +337,16 @@ impl LicenseValidator {
 
     fn validate(&self, token: &str, allow_expired: bool) -> Result<License> {
         let token = token.trim_ascii();
-        let [encoded_header, encoded_payload, encoded_signature] = split_jwt(token)?;
+        let [encoded_header, encoded_payload, _] = split_jwt(token)?;
         let header = decode_jwt_json(encoded_header, "header")?;
         let payload = decode_jwt_json(encoded_payload, "payload")?;
 
-        if header.get("alg").and_then(Value::as_str) != Some("RS256") {
+        if !header.get("alg").and_then(Value::as_str).is_some_and(is_supported_algorithm) {
             return Err(invalid("License token algorithm is not supported"));
         }
-
-        let signature = base64url_decode(encoded_signature)
-            .map_err(|error| invalid(format!("License token signature is malformed: {error}")))?;
-        let signing_input = &token[..encoded_header.len() + 1 + encoded_payload.len()];
-        self.key.verify_rs256(signing_input.as_bytes(), &signature)?;
+        if !self.keys.verifies(token) {
+            return Err(invalid("License token signature is not valid"));
+        }
 
         if !has_audience(&payload, &self.product_id) {
             return Err(invalid("License token audience does not match the configured product"));
@@ -422,7 +428,7 @@ impl std::fmt::Debug for LicenseValidator {
             .field("product_id", &self.product_id)
             .field("account_id", &self.account_id)
             .field("application_version", &self.application_version)
-            .field("key", &self.key)
+            .field("keys", &self.keys)
             .finish_non_exhaustive()
     }
 }

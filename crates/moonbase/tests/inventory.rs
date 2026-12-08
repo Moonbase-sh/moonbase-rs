@@ -28,8 +28,10 @@ fn get_release_queries_the_product_endpoint_with_the_license_token() {
     assert!(request.url.contains("version=2.4.0"));
     assert!(request.url.contains("includeManifests=false"));
     assert_eq!(request.headers["Authorization"], "LicenseToken the-token");
-    assert_eq!(request.headers["x-mb-client"], "moonbase-rs");
+    assert_eq!(request.headers["x-mb-client"], format!("tauri-plugin-moonbase/9.9 moonbase-rs/{}", moonbase::VERSION));
     assert!(request.headers["User-Agent"].contains("tauri-plugin-moonbase/9.9"));
+    // Only license requests name the keys the app holds.
+    assert!(!request.headers.contains_key("x-mb-signing-keys"));
 }
 
 #[test]

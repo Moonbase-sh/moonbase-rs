@@ -287,11 +287,9 @@ pub struct ActivationRequest {
 /// Connection and validation settings.
 ///
 /// ```
-/// let options = moonbase::LicensingOptions::new(
-///     "https://demo.moonbase.sh",
-///     "demo-app",
-///     "-----BEGIN PUBLIC KEY-----\n...",
-/// );
+/// const KEY_SET: &str = r#"{"keys": []}"#; // copied from Account settings > Developer
+///
+/// let options = moonbase::LicensingOptions::with_key_set("https://demo.moonbase.sh", "demo-app", KEY_SET);
 /// assert_eq!(options.online_validation_min_interval.as_secs(), 300);
 /// ```
 #[derive(Debug, Clone)]
@@ -300,8 +298,17 @@ pub struct LicensingOptions {
     /// Your Moonbase storefront, e.g. `https://your-tenant.moonbase.sh`.
     pub endpoint: String,
     pub product_id: String,
-    /// The product's RSA public key: PEM (SPKI or PKCS#1), or bare base64 DER.
+    /// Your account's RSA public key, which license tokens are checked against: PEM
+    /// (SPKI or PKCS#1), or bare base64 DER, with CRLF line endings, indentation or
+    /// the whole key on one line tolerated. Give this, [`key_set`](Self::key_set),
+    /// or both; empty when only a key set is given.
     pub public_key: String,
+    /// Your account's key set: a JWK Set (JSON), or a single JWK, from Account
+    /// settings > Developer or `https://<account-id>.moonbase.sh/api/key/jwks/licenses`.
+    /// A token is checked against the key it names, RSA or post-quantum
+    /// (`ML-DSA-65-ES384`, `ML-DSA-44-ES256`); keys of other kinds are ignored. Give this,
+    /// [`public_key`](Self::public_key), or both.
+    pub key_set: Option<String>,
     /// Pins the token issuer when set.
     pub account_id: Option<String>,
     pub platform: Platform,
@@ -318,8 +325,11 @@ pub struct LicensingOptions {
     /// way. Default on.
     pub enforce_release_access: bool,
     /// Identifies a higher-level integration built on the SDK, such as the Tauri
-    /// plugin. Appended to the `User-Agent` after `moonbase-rs/<version>`; each
-    /// layer appends its own space-separated segment, outermost last. Control
+    /// plugin, as product tokens (`name/version`) with optional comments in
+    /// parentheses. Appended to the `User-Agent` after `moonbase-rs/<version>`; each
+    /// layer appends its own space-separated segment, outermost last. Its product
+    /// tokens also go ahead of the SDK's own in the `x-mb-client` header, outermost
+    /// first, so Moonbase can tell which of its SDKs a product uses. Control
     /// characters are stripped and the result capped at 256 characters.
     pub client_info: Option<String>,
     /// Sent as `meta[<key>]` query parameters with license requests.
@@ -343,11 +353,14 @@ pub struct LicensingOptions {
 }
 
 impl LicensingOptions {
+    /// Options that check license tokens against your account's RSA public key
+    /// (PEM). Add a key set with [`key_set`](Self::key_set).
     pub fn new(endpoint: impl Into<String>, product_id: impl Into<String>, public_key: impl Into<String>) -> Self {
         Self {
             endpoint: endpoint.into(),
             product_id: product_id.into(),
             public_key: public_key.into(),
+            key_set: None,
             account_id: None,
             platform: Platform::current(),
             application_version: None,
@@ -360,6 +373,23 @@ impl LicensingOptions {
             online_validation_grace_period: Duration::from_secs(7 * 24 * 60 * 60),
             online_validation_min_interval: Duration::from_secs(5 * 60),
         }
+    }
+
+    /// Options that check license tokens against your account's license keys, as a
+    /// JWK Set (JSON). See [`key_set`](Self::key_set).
+    pub fn with_key_set(
+        endpoint: impl Into<String>,
+        product_id: impl Into<String>,
+        key_set: impl Into<String>,
+    ) -> Self {
+        Self::new(endpoint, product_id, String::new()).key_set(key_set)
+    }
+
+    /// Check license tokens against these keys too: your account's license keys as
+    /// a JWK Set (JSON). See [the field](Self::key_set).
+    pub fn key_set(mut self, key_set: impl Into<String>) -> Self {
+        self.key_set = Some(key_set.into());
+        self
     }
 
     pub fn account_id(mut self, account_id: impl Into<String>) -> Self {

@@ -1,4 +1,4 @@
-//! RS256 verification and SHA-256, on `ring`.
+//! RSA public keys for RS256, base64 and SHA-256, on `ring`.
 //!
 //! Key text is turned into DER by hand rather than by a PEM library, so a key that
 //! lost its line breaks or picked up indentation on the way through a config file,
@@ -146,14 +146,15 @@ fn rsa_components(der: &[u8]) -> Result<RsaPublicKeyComponents<Vec<u8>>> {
     }
 
     // Drop the 0x00 sign byte DER prepends when the high bit is set.
-    let strip = |bytes: &[u8]| {
-        let mut bytes = bytes;
-        while bytes.len() > 1 && bytes[0] == 0 {
-            bytes = &bytes[1..];
-        }
-        bytes.to_vec()
-    };
-    Ok(RsaPublicKeyComponents { n: strip(modulus.content), e: strip(exponent.content) })
+    Ok(RsaPublicKeyComponents { n: without_leading_zeros(modulus.content), e: without_leading_zeros(exponent.content) })
+}
+
+fn without_leading_zeros(bytes: &[u8]) -> Vec<u8> {
+    let mut bytes = bytes;
+    while bytes.len() > 1 && bytes[0] == 0 {
+        bytes = &bytes[1..];
+    }
+    bytes.to_vec()
 }
 
 /// An RSA public key that verifies RS256 signatures.
@@ -172,10 +173,20 @@ impl RsaPublicKey {
         Ok(Self { components: rsa_components(&der)? })
     }
 
-    pub(crate) fn verify_rs256(&self, signing_input: &[u8], signature: &[u8]) -> Result<()> {
-        self.components
-            .verify(&RSA_PKCS1_2048_8192_SHA256, signing_input, signature)
-            .map_err(|_| Error::LicenseInvalid("License token signature is not valid".into()))
+    /// A key from its modulus and exponent, big-endian, as a JWK's `n` and `e` hold
+    /// them, or `None` when no RS256 signature could verify with it: a modulus
+    /// outside the 2048 to 8192 bits `ring` verifies, or no exponent.
+    pub(crate) fn from_components(modulus: &[u8], exponent: &[u8]) -> Option<Self> {
+        let n = without_leading_zeros(modulus);
+        let e = without_leading_zeros(exponent);
+        let bits = n.first().map_or(0, |first| n.len() * 8 - first.leading_zeros() as usize);
+        ((2048..=8192).contains(&bits) && e.iter().any(|byte| *byte != 0))
+            .then_some(Self { components: RsaPublicKeyComponents { n, e } })
+    }
+
+    /// Whether `signature` is an RS256 signature over `signing_input` by this key.
+    pub(crate) fn verify_rs256(&self, signing_input: &[u8], signature: &[u8]) -> bool {
+        self.components.verify(&RSA_PKCS1_2048_8192_SHA256, signing_input, signature).is_ok()
     }
 }
 
@@ -192,6 +203,21 @@ mod tests {
     #[test]
     fn hashes_to_lowercase_hex() {
         assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn a_jwk_rsa_key_needs_a_modulus_ring_verifies_with_and_an_exponent() {
+        let exponent = [1, 0, 1];
+        let mut modulus = vec![0x80; 256];
+        assert!(RsaPublicKey::from_components(&modulus, &exponent).is_some());
+        // A leading zero byte is padding, not part of the modulus.
+        modulus.insert(0, 0);
+        assert!(RsaPublicKey::from_components(&modulus, &exponent).is_some());
+        modulus[1] = 0x40;
+        assert!(RsaPublicKey::from_components(&modulus, &exponent).is_none(), "2047 bits");
+        assert!(RsaPublicKey::from_components(&[0x80; 1025], &exponent).is_none(), "8200 bits");
+        assert!(RsaPublicKey::from_components(&[], &exponent).is_none());
+        assert!(RsaPublicKey::from_components(&[0x80; 256], &[0, 0]).is_none());
     }
 
     #[test]

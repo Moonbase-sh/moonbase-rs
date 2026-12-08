@@ -27,17 +27,20 @@ tauri-plugin-opener = "2"
 
 ```rust
 // src-tauri/src/lib.rs
-const PUBLIC_KEY: &str = include_str!("../moonbase-public-key.pem");
+const KEY_SET: &str = include_str!("../moonbase-key-set.json");
 
 tauri::Builder::default()
     .plugin(tauri_plugin_opener::init())
     .plugin(
-        tauri_plugin_moonbase::Builder::new("https://your-tenant.moonbase.sh", "your-product", PUBLIC_KEY)
+        tauri_plugin_moonbase::Builder::with_key_set("https://your-tenant.moonbase.sh", "your-product", KEY_SET)
             .account_id("your-account-id") // optional issuer pin
             .build(),
     )
     .run(tauri::generate_context!())?;
 ```
+
+`moonbase-key-set.json` is your account's key set, from Account settings > Developer.
+See [the key set](core-sdk.md#the-key-set).
 
 ```json
 // src-tauri/capabilities/default.json
@@ -62,7 +65,7 @@ On by default. Brand it with a [`UiConfig`](../crates/tauri-plugin-moonbase/src/
 ```rust
 use tauri_plugin_moonbase::UiConfig;
 
-tauri_plugin_moonbase::Builder::new(ENDPOINT, PRODUCT_ID, PUBLIC_KEY)
+tauri_plugin_moonbase::Builder::with_key_set(ENDPOINT, PRODUCT_ID, KEY_SET)
     .ui(UiConfig::new()
         .product_name("Solstice")
         .manufacturer_name("Helio Audio")
@@ -199,7 +202,7 @@ the same browser flow as purchases, so "Activate online" covers both.
 | `grace_period` | 7 days | How long a license works without a successful online check |
 | `check_interval` | 5 minutes | The least time between online checks |
 | `http_timeouts` | 10 s connect, 30 s total | |
-| `client_info` | none | An extra `User-Agent` segment for a layer on top of the plugin |
+| `client_info` | none | A layer on top of the plugin, named in the `User-Agent` and `x-mb-client` |
 | `metadata` | none | Sent as `meta[<key>]` with license requests |
 | `device_id_resolver` | the cross-SDK fingerprint | See [device identity](device-identity.md); the resolver itself, or an `Arc` of one |
 | `allow_device_name_fallback` | off | Accept a host-name id (`mbd2n_`) where no hardware identity is readable |

@@ -12,7 +12,7 @@ use base64::Engine as _;
 use common::*;
 use moonbase::{
     ActivationMethod, Error, HttpRequest, HttpResponse, HttpTransport, License, LicenseStore, Licensing,
-    MemoryLicenseStore, StaticDeviceIdResolver, StoreLockGuard,
+    LicensingOptions, MemoryLicenseStore, Platform, StaticDeviceIdResolver, StoreLockGuard,
 };
 use serde_json::json;
 
@@ -497,14 +497,57 @@ fn concurrent_polls_inside_the_interval_send_one_request() {
     assert_eq!(f.transport.request_count(), 1);
 }
 
+fn device_token(f: &Fixture) -> serde_json::Value {
+    let token = f.licensing.generate_device_token().unwrap();
+    serde_json::from_slice(&base64::engine::general_purpose::STANDARD.decode(token).unwrap()).unwrap()
+}
+
 #[test]
 fn the_device_token_is_a_base64_json_descriptor_of_the_device_and_product() {
     let f = fixture([]);
-    let token = f.licensing.generate_device_token().unwrap();
-    let json: serde_json::Value =
-        serde_json::from_slice(&base64::engine::general_purpose::STANDARD.decode(token).unwrap()).unwrap();
-    assert_eq!(json, json!({"id": "device-id", "name": "Test Device", "productId": "demo-app", "format": "JWT"}));
+    let client = format!("tauri-plugin-moonbase/9.9 moonbase-rs/{}", moonbase::VERSION);
+    // Beside the device, what the app says about itself online. With the PEM alone
+    // it holds no key by kid, so it lists none.
+    assert_eq!(
+        device_token(&f),
+        json!({
+            "id": "device-id",
+            "name": "Test Device",
+            "productId": "demo-app",
+            "format": "JWT",
+            "platform": "Mac",
+            "appVersion": "1.2.3",
+            "client": client,
+        })
+    );
     assert_eq!(f.transport.request_count(), 0);
+}
+
+#[test]
+fn the_device_token_lists_the_keys_of_the_key_set_as_x_mb_signing_keys_does() {
+    let keys = key_set(&[
+        json!({"kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "kid": "unsupported", "x": "AAAA"}),
+        rsa_jwk("rsa-kid", Signer::Moonbase),
+        Hybrid::MlDsa65Es384.key().jwk("ml-dsa-65-kid"),
+    ]);
+    let f = fixture_with(options().key_set(keys), [], Arc::new(MemoryLicenseStore::new()), "Test Device", DEVICE_ID);
+    assert_eq!(device_token(&f)["signingKeys"], json!(["rsa-kid", "ml-dsa-65-kid"]));
+}
+
+#[test]
+fn the_device_token_leaves_out_what_the_app_does_not_say() {
+    // A key set whose key has no kid, no platform, no version and no client_info.
+    let mut unnamed = rsa_jwk("unnamed", Signer::Moonbase);
+    unnamed.as_object_mut().unwrap().remove("kid");
+    let mut options = LicensingOptions::with_key_set("https://demo.moonbase.sh", "demo-app", key_set(&[unnamed]))
+        .platform(Platform::Unknown);
+    options.client_info = None;
+    let f = fixture_with(options, [], Arc::new(MemoryLicenseStore::new()), "Test Device", DEVICE_ID);
+    let client = format!("moonbase-rs/{}", moonbase::VERSION);
+    assert_eq!(
+        device_token(&f),
+        json!({"id": "device-id", "name": "Test Device", "productId": "demo-app", "format": "JWT", "client": client})
+    );
 }
 
 #[test]

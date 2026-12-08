@@ -4,11 +4,13 @@
 //! ```sh
 //! MOONBASE_ENDPOINT=https://demo.moonbase.sh \
 //! MOONBASE_PRODUCT_ID=demo-app \
-//! MOONBASE_PUBLIC_KEY="$(cat public-key.pem)" \
+//! MOONBASE_KEY_SET="$(cat moonbase-key-set.json)" \
 //! cargo run -p moonbase --example activation
 //! ```
 //!
-//! Without the variables it runs against Moonbase's public demo store.
+//! `MOONBASE_PUBLIC_KEY` takes your account's RSA public key as PEM, in place of the
+//! key set or beside it. Without the variables it runs against Moonbase's public demo
+//! store.
 
 use std::env;
 use std::process::ExitCode;
@@ -17,25 +19,36 @@ use std::time::Duration;
 
 use moonbase::{ActivationMethod, FileLicenseStore, Licensing, LicensingOptions};
 
-const DEMO_PUBLIC_KEY: &str = "-----BEGIN RSA PUBLIC KEY-----
-MIIBCgKCAQEAutOqeUiPMgYjAwQ53CyKhJSqojr2bejce0CshQi9Hd8mNZbkoROx
-oS56eIzehFSlX4YwHnF47AR1+fPOe7Q33Cgzd6d9xqksiMH7sWK2mADIlB66vZdW
-uk3Me0UMB22Biy1RQbSRMivu79MxCofsympoL/5CFjJLd1u37kxjuRWVLjJS84Rr
-3L2W7R7Exnno/giC+L/Dv711mjgstmtlAQm5ZINvFvoLA1eFTDs6nlCs3dpJSiq3
-fsBUMT9FtudzS5As54jeT/8MB66fJJ0A1LQ/v5CW8ACQYseFSIoOKErD3xU7QLIJ
-ERUn++6CVMPvZo67jVbTY+GCXYfW4gGVZQIDAQAB
------END RSA PUBLIC KEY-----";
+/// The demo store's license keys, as `/api/key/jwks/licenses` serves them.
+const DEMO_KEY_SET: &str = concat!(
+    r#"{"keys":[{"kty":"RSA","use":"sig","alg":"RS256","kid":"JGt2M01K8JHFG0jFnNo6Wwn2w7MkqWXYj9p1tHayHoI","#,
+    r#""n":"utOqeUiPMgYjAwQ53CyKhJSqojr2bejce0CshQi9Hd8mNZbkoROxoS56eIzehFSlX4YwHnF47AR1-fPOe7Q33Cgzd6"#,
+    r#"d9xqksiMH7sWK2mADIlB66vZdWuk3Me0UMB22Biy1RQbSRMivu79MxCofsympoL_5CFjJLd1u37kxjuRWVLjJS84Rr3L2W7R"#,
+    r#"7Exnno_giC-L_Dv711mjgstmtlAQm5ZINvFvoLA1eFTDs6nlCs3dpJSiq3fsBUMT9FtudzS5As54jeT_8MB66fJJ0A1LQ_v5"#,
+    r#"CW8ACQYseFSIoOKErD3xU7QLIJERUn--6CVMPvZo67jVbTY-GCXYfW4gGVZQ"#,
+    r#"","e":"AQAB"}]}"#,
+);
+
+fn env_var(name: &str) -> Option<String> {
+    env::var(name).ok().filter(|value| !value.is_empty())
+}
 
 fn env_or(name: &str, fallback: &str) -> String {
-    env::var(name).ok().filter(|value| !value.is_empty()).unwrap_or_else(|| fallback.to_owned())
+    env_var(name).unwrap_or_else(|| fallback.to_owned())
 }
 
 fn run() -> moonbase::Result<()> {
+    // The demo store's key set, unless a store of your own is given a key of its own.
+    let (public_key, key_set) = match (env_var("MOONBASE_PUBLIC_KEY"), env_var("MOONBASE_KEY_SET")) {
+        (None, None) => (String::new(), Some(DEMO_KEY_SET.to_owned())),
+        (public_key, key_set) => (public_key.unwrap_or_default(), key_set),
+    };
     let mut options = LicensingOptions::new(
         env_or("MOONBASE_ENDPOINT", "https://demo.moonbase.sh"),
         env_or("MOONBASE_PRODUCT_ID", "demo-app"),
-        env_or("MOONBASE_PUBLIC_KEY", DEMO_PUBLIC_KEY),
+        public_key,
     );
+    options.key_set = key_set;
     if let Ok(version) = env::var("MOONBASE_APP_VERSION") {
         options.application_version = Some(version);
     }

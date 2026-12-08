@@ -48,6 +48,5 @@ provides when `withGlobalTauri` is on.
 
 ## Use your own store
 
-Replace `MOONBASE_ENDPOINT`, `MOONBASE_PRODUCT_ID` and `moonbase-public-key.pem` in
-`src-tauri` with your store, product id and the product's public key from the Moonbase
-dashboard.
+Replace `MOONBASE_ENDPOINT`, `MOONBASE_PRODUCT_ID` and `moonbase-key-set.json` in
+`src-tauri` with your store, product id and key set (Account settings > Developer).

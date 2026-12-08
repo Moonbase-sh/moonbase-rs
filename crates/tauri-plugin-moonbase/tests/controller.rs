@@ -11,7 +11,7 @@ use moonbase::{
     LicensingOptions, StaticDeviceIdResolver,
 };
 use ring::rand::SystemRandom;
-use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
+use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair, RsaPublicKeyComponents};
 use serde_json::{Value, json};
 use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
 use tauri_plugin_moonbase::{Builder, LicenseState, LockReason, MoonbaseExt, Status, UiConfig};
@@ -23,9 +23,28 @@ fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64
 }
 
+fn b64(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
 fn token(claims: &Value) -> String {
-    let b64 = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
-    let input = format!("{}.{}", b64(br#"{"alg":"RS256","typ":"JWT"}"#), b64(claims.to_string().as_bytes()));
+    signed(&json!({"alg": "RS256", "typ": "JWT"}), claims)
+}
+
+/// A token whose header names the key that signed it, as Moonbase's tokens do.
+fn token_naming(kid: &str, claims: &Value) -> String {
+    signed(&json!({"alg": "RS256", "kid": kid, "typ": "JWT"}), claims)
+}
+
+/// The fixture key as an account's key set lists it.
+fn key_set(kid: &str) -> String {
+    let key = RsaPublicKeyComponents::<Vec<u8>>::from(RsaKeyPair::from_pkcs8(SIGNING_KEY).unwrap().public());
+    json!({"keys": [{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": kid, "n": b64(&key.n), "e": b64(&key.e)}]})
+        .to_string()
+}
+
+fn signed(header: &Value, claims: &Value) -> String {
+    let input = format!("{}.{}", b64(header.to_string().as_bytes()), b64(claims.to_string().as_bytes()));
     let key = RsaKeyPair::from_pkcs8(SIGNING_KEY).unwrap();
     let mut signature = vec![0; key.public().modulus_len()];
     key.sign(&RSA_PKCS1_SHA256, &SystemRandom::new(), input.as_bytes(), &mut signature).unwrap();
@@ -539,6 +558,38 @@ fn deactivating_waits_for_an_activation_to_finish_or_be_cancelled() {
     assert_eq!(state.status, Status::Activating);
     assert!(state.licensed);
     assert_eq!(moonbase.sent().len(), 1, "no revoke went out");
+}
+
+#[test]
+fn a_key_set_checks_the_license_and_is_named_to_moonbase() {
+    let dir = tempfile::tempdir().unwrap();
+    // Due an online check, which answers with a license naming its key.
+    store(dir.path(), &token_naming("account-key", &with(claims(), "validated", json!(now() - 3600))));
+    let moonbase = ScriptedMoonbase::new([HttpResponse::new(200, token_naming("account-key", &claims()))]);
+    let app = mock_builder()
+        .plugin(
+            Builder::with_key_set("https://demo.moonbase.sh", "demo-app", key_set("account-key"))
+                .account_id("tenant-1")
+                .license_file(dir.path().join("license.mb"))
+                .device_id_resolver(Arc::new(StaticDeviceIdResolver::new("Test Device", "device-id")))
+                .transport(moonbase.clone())
+                .ui(UiConfig::disabled())
+                .build(),
+        )
+        .build(mock_context(noop_assets()))
+        .expect("the plugin starts");
+
+    let state = settled(&app);
+    assert_eq!(state.status, Status::Licensed);
+    let requests = moonbase.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1);
+    let headers = &requests[0].headers;
+    assert!(requests[0].url.contains("/validate"), "{}", requests[0].url);
+    assert_eq!(headers["x-mb-signing-keys"], "account-key");
+    assert_eq!(
+        headers["x-mb-client"],
+        format!("tauri-plugin-moonbase/{} moonbase-rs/{}", tauri_plugin_moonbase::VERSION, moonbase::VERSION)
+    );
 }
 
 #[test]

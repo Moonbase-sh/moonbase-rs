@@ -1,8 +1,8 @@
 # moonbase
 
 License activation for desktop apps against [Moonbase](https://moonbase.sh): browser
-and offline activation, local RS256 validation with an offline grace period,
-revocation, trials, add-ons, licenses that cover only some versions, update checks,
+and offline activation, local RSA and post-quantum license validation with an
+offline grace period, revocation, trials, add-ons, licenses that cover only some versions, update checks,
 pluggable storage and HTTP, and the cross-SDK device fingerprint, so a license
 activated through any Moonbase SDK validates here too.
 
@@ -12,10 +12,10 @@ The Rust port of [moonbase-cpp](https://github.com/Moonbase-sh/moonbase-cpp).
 use std::{thread, time::Duration};
 use moonbase::{ActivationMethod, FileLicenseStore, Licensing, LicensingOptions};
 
-let licensing = Licensing::builder(LicensingOptions::new(
+let licensing = Licensing::builder(LicensingOptions::with_key_set(
     "https://your-tenant.moonbase.sh",
     "your-product",
-    PUBLIC_KEY_PEM,
+    KEY_SET, // from Account settings > Developer
 ))
 .store(FileLicenseStore::new("license.mb"))
 .build()?;

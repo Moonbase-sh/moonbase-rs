@@ -1,10 +1,11 @@
 //! # Moonbase licensing for Rust
 //!
 //! License activation for desktop apps and audio plugins, against
-//! [Moonbase](https://moonbase.sh): browser and offline activation, local RS256
-//! validation with an offline grace period, revocation, add-ons, licenses that
-//! cover only some versions, pluggable storage and HTTP, and the cross-SDK device
-//! fingerprint, so a license activated by any Moonbase SDK validates here too.
+//! [Moonbase](https://moonbase.sh): browser and offline activation, local RSA and
+//! post-quantum validation with an offline grace period, revocation, add-ons,
+//! licenses that cover only some versions, pluggable storage and HTTP, and the
+//! cross-SDK device fingerprint, so a license activated by any Moonbase SDK
+//! validates here too.
 //!
 //! The Rust port of [moonbase-cpp](https://github.com/Moonbase-sh/moonbase-cpp).
 //!
@@ -13,11 +14,9 @@
 //! use moonbase::{ActivationMethod, FileLicenseStore, Licensing, LicensingOptions};
 //!
 //! # fn main() -> moonbase::Result<()> {
-//! let options = LicensingOptions::new(
-//!     "https://your-tenant.moonbase.sh",
-//!     "your-product",
-//!     "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----",
-//! );
+//! # const KEY_SET: &str = "";
+//! // KEY_SET: your account's key set, from Account settings > Developer.
+//! let options = LicensingOptions::with_key_set("https://your-tenant.moonbase.sh", "your-product", KEY_SET);
 //! let licensing = Licensing::builder(options)
 //!     .store(FileLicenseStore::new("license.mb"))
 //!     .build()?;
@@ -45,11 +44,11 @@
 //! ## What the SDK guarantees, and what it leaves to you
 //!
 //! It answers one question soundly: is this license valid, for this product, on
-//! this machine, right now? Tokens are RS256 JWTs verified against the public key
-//! you embed with the algorithm pinned, bound to your product by audience, and to
-//! this machine by a device id recomputed from hardware on every validation. It
-//! ships no anti-debugging, obfuscation or tamper detection: hardening only works
-//! when it is specific to your binary. See `docs/security.md`.
+//! this machine, right now? Tokens are RS256, ML-DSA-65-ES384 or ML-DSA-44-ES256
+//! JWTs verified against the keys you embed, each pinned to its algorithm, bound to
+//! your product by audience, and to this machine by a device id recomputed from hardware on every
+//! validation. It ships no anti-debugging, obfuscation or tamper detection:
+//! hardening only works when it is specific to your binary. See `docs/security.md`.
 
 #![warn(missing_debug_implementations)]
 
@@ -65,6 +64,7 @@ mod licensing;
 mod platform;
 mod release_access;
 mod resolver;
+mod signing;
 mod store;
 mod sub_product;
 mod time;

@@ -1,10 +1,10 @@
 # Core SDK: the `moonbase` crate
 
 The library at [`crates/moonbase/`](../crates/moonbase/). It covers activation
-requests, polling for fulfilled activations, local RS256 JWT validation, the
-cross-SDK device fingerprint, offline activation, revocation, add-ons, licenses that
-cover only some versions, update checks and overridable license storage. No UI and no
-framework.
+requests, polling for fulfilled activations, local RSA and post-quantum JWT
+validation, the cross-SDK device fingerprint, offline activation, revocation, add-ons,
+licenses that cover only some versions, update checks and overridable license storage.
+No UI and no framework.
 
 Building a Tauri app? The [plugin](tauri.md) wraps this same core in an activation
 controller your frontend drives.
@@ -60,7 +60,9 @@ the right home for them.
 use std::time::Duration;
 use moonbase::{FileLicenseStore, Licensing, LicensingOptions};
 
-let options = LicensingOptions::new("https://demo.moonbase.sh", "demo-app", PUBLIC_KEY_PEM)
+const KEY_SET: &str = include_str!("moonbase-key-set.json");
+
+let options = LicensingOptions::with_key_set("https://demo.moonbase.sh", "demo-app", KEY_SET)
     .account_id("tenant-id")                 // optional issuer check
     .application_version("1.4.0")            // reported to Moonbase, compared with releases
     .client_info("my-framework/1.2.0")       // optional, see below
@@ -71,18 +73,30 @@ let licensing = Licensing::builder(options)
     .build()?;
 ```
 
-The public key is the product's RSA key from the Moonbase dashboard. PEM (`BEGIN
-PUBLIC KEY` or `BEGIN RSA PUBLIC KEY`) and bare base64 DER are accepted, including
-shapes a trip through a config file leaves behind: CRLF line endings, indentation, or
-the whole key on one line. A key that cannot be parsed fails `build()` with
-`Error::Configuration`.
+### The key set
 
-`client_info` identifies a higher-level integration built on the SDK. It is appended
-to the `User-Agent` after `moonbase-rs/<version>`, so requests report every layer,
-outermost last:
+`moonbase-key-set.json` is your account's key set (a JWK Set), from Account settings >
+Developer, also served at `https://<account-id>.moonbase.sh/api/key/jwks/licenses`.
+
+- A token is checked against the key it names, so licenses keep validating when your
+  account changes keys.
+- RSA and post-quantum tokens both verify: `ML-DSA-65-ES384` (ML-DSA-65 with ECDSA
+  P-384), the post-quantum key accounts get, and `ML-DSA-44-ES256` (ML-DSA-44 with ECDSA
+  P-256), which earlier accounts hold. Keys of other kinds are ignored.
+- The SDK lists its keys in the `x-mb-signing-keys` header. Moonbase signs with your
+  account's signing key only for apps that hold it, and with RSA otherwise.
+- A key set that isn't JSON, or has no key this version can use, fails `build()` with
+  `Error::Configuration`.
+
+### Identifying your integration
+
+`client_info` identifies a higher-level integration built on the SDK, as product
+tokens (`name/version`) with optional comments. It is appended to the `User-Agent`,
+outermost last, and leads the `x-mb-client` header, outermost first:
 
 ```
-User-Agent: moonbase-rs/0.1.0 tauri-plugin-moonbase/0.1.0 (Tauri 2.12.4; macos) my-app/2.0
+User-Agent: moonbase-rs/0.3.0 tauri-plugin-moonbase/0.3.0 (Tauri 2.12.4; macos) my-app/2.0
+x-mb-client: my-app/2.0 tauri-plugin-moonbase/0.3.0 moonbase-rs/0.3.0
 ```
 
 Control characters are stripped and the value is capped at 256 characters, so a stray
@@ -430,6 +444,11 @@ machine's device id changes.
    std::fs::write("device-token.dt", licensing.generate_device_token()?)?;
    ```
 
+   Beside the device, it carries the platform, `application_version`, `client_info`
+   and the key set's kids, as online requests do. So the license file comes back
+   signed with a key the app holds, and Moonbase refuses the upload when none of the
+   customer's licenses covers the version.
+
 2. The customer uploads it at `https://<tenant>.moonbase.sh/activate` (or through the
    embedded storefront's `activate_product` intent, or your own flow on the Moonbase
    APIs) and gets a license file back, conventionally `license.mb`.
@@ -519,7 +538,7 @@ the same. The API follows Rust conventions:
 | moonbase-cpp | moonbase (Rust) |
 | --- | --- |
 | `moonbase::licensing licensing(options, store, resolver, transport)` | `Licensing::builder(options).store(..).device_id_resolver(..).transport(..).build()?` |
-| `licensing_options` fields | `LicensingOptions::new(..)` plus builder methods, or public fields |
+| `licensing_options` fields | `LicensingOptions::with_key_set(..)` plus builder methods, or public fields |
 | exceptions (`license_invalid_error`, ...) | `Result<T, moonbase::Error>` with one variant per exception |
 | `catch (const license_invalid_error&)` (catches device mismatch too) | `error.is_license_invalid()` |
 | `catch (const release_not_covered_error& ex)` | `Err(Error::ReleaseNotCovered(refusal))` |
@@ -534,9 +553,10 @@ the same. The API follows Rust conventions:
 
 Deliberate differences:
 
-- The `User-Agent` and `x-mb-client` header say `moonbase-rs`.
-- A public key that does not parse is `Error::Configuration` at construction, rather
-  than a license error.
+- The `User-Agent` and `x-mb-client` name every layer with its version, where
+  moonbase-cpp sends a bare `moonbase-cpp`.
+- A key that does not parse is `Error::Configuration` at construction, rather than a
+  license error.
 - iOS and Android ids are stamped `mbd2s_` (scoped), as the fingerprint spec and its
   vectors require.
 - On Android the host supplies `ANDROID_ID` through
