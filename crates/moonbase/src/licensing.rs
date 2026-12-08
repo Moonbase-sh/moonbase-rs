@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::client::LicenseClient;
+use crate::client::{LicenseClient, client_header, held_key_ids};
 use crate::crypto::base64_encode;
 use crate::device_id::{DeviceIdDescription, DeviceIdResolver};
 use crate::error::{Error, Result};
@@ -10,7 +10,7 @@ use crate::resolver::MoonbaseDeviceIdResolver;
 use crate::store::{LicenseStore, MemoryLicenseStore};
 use crate::sub_product::SubProductCatalog;
 use crate::time::age;
-use crate::types::{ActivationMethod, ActivationRequest, License, LicensingOptions};
+use crate::types::{ActivationMethod, ActivationRequest, License, LicensingOptions, Platform};
 use crate::url::trim_trailing_slashes;
 use crate::validator::{LicenseValidator, license_expired};
 
@@ -97,9 +97,6 @@ impl LicensingBuilder {
         }
         if options.product_id.is_empty() {
             return Err(Error::Configuration("Moonbase product_id is required".into()));
-        }
-        if options.public_key.is_empty() {
-            return Err(Error::Configuration("Moonbase public_key is required".into()));
         }
 
         let store = self.store.unwrap_or_else(|| Arc::new(MemoryLicenseStore::new()));
@@ -299,14 +296,32 @@ impl Licensing {
     /// (conventionally `.dt`) that the customer exchanges at
     /// `https://<tenant>.moonbase.sh/activate` for a license file, which
     /// [`read_offline_license`](Self::read_offline_license) then reads back.
+    ///
+    /// Beside the device, it carries what the app says about itself online: the
+    /// platform, `application_version`, the `x-mb-client` value and the kids of the
+    /// key set. So the license file comes back signed with a key the app holds, and
+    /// a version none of the customer's licenses covers is refused at the upload.
     pub fn generate_device_token(&self) -> Result<String> {
-        let payload = serde_json::json!({
+        let options = &self.options;
+        let mut payload = serde_json::json!({
             "id": self.device_ids.device_id()?,
             "name": self.device_ids.device_name(),
-            "productId": self.options.product_id,
+            "productId": options.product_id,
             // The Moonbase API expects this to always be "JWT".
             "format": "JWT",
+            "client": client_header(options),
         });
+        // As the online requests send them, each left out when there is none.
+        if options.platform != Platform::Unknown {
+            payload["platform"] = options.platform.as_str().into();
+        }
+        if let Some(version) = &options.application_version {
+            payload["appVersion"] = version.as_str().into();
+        }
+        let signing_keys = held_key_ids(self.validator.key_ids());
+        if !signing_keys.is_empty() {
+            payload["signingKeys"] = signing_keys.into();
+        }
         Ok(base64_encode(payload.to_string().as_bytes()))
     }
 

@@ -6,11 +6,11 @@
 //! for expiry, and tells your frontend about every change:
 //!
 //! ```no_run
-//! # const PUBLIC_KEY: &str = "";
+//! # const KEY_SET: &str = "";
 //! tauri::Builder::default()
 //!     .plugin(tauri_plugin_opener::init())
 //!     .plugin(
-//!         tauri_plugin_moonbase::Builder::new("https://your-tenant.moonbase.sh", "your-product", PUBLIC_KEY)
+//!         tauri_plugin_moonbase::Builder::with_key_set("https://your-tenant.moonbase.sh", "your-product", KEY_SET)
 //!             .build(),
 //!     )
 //! #   ;
@@ -97,11 +97,28 @@ pub struct Builder {
 }
 
 impl Builder {
-    /// Your store (`https://<tenant>.moonbase.sh`), the product id, and the
-    /// product's public key (PEM or base64 DER), all from the Moonbase dashboard.
+    /// Your store (`https://<tenant>.moonbase.sh`), the product id, and your
+    /// account's RSA public key (PEM or base64 DER), all from the Moonbase dashboard.
+    /// Add your account's key set with [`key_set`](Self::key_set), or start from
+    /// [`with_key_set`](Self::with_key_set) instead.
     pub fn new(endpoint: impl Into<String>, product_id: impl Into<String>, public_key: impl Into<String>) -> Self {
+        Self::from_options(LicensingOptions::new(endpoint, product_id, public_key))
+    }
+
+    /// Your store (`https://<tenant>.moonbase.sh`), the product id, and your
+    /// account's key set (JSON) from Account settings > Developer, which verifies RSA
+    /// and post-quantum (`ML-DSA-65-ES384`, `ML-DSA-44-ES256`) licenses.
+    pub fn with_key_set(
+        endpoint: impl Into<String>,
+        product_id: impl Into<String>,
+        key_set: impl Into<String>,
+    ) -> Self {
+        Self::from_options(LicensingOptions::with_key_set(endpoint, product_id, key_set))
+    }
+
+    fn from_options(options: LicensingOptions) -> Self {
         Self {
-            options: LicensingOptions::new(endpoint, product_id, public_key),
+            options,
             license_file: None,
             device_id_resolver: None,
             transport: None,
@@ -109,6 +126,13 @@ impl Builder {
             open_browser: true,
             ui: UiConfig::default(),
         }
+    }
+
+    /// Check license tokens against your account's license keys too, as a JWK Set
+    /// (JSON), beside the public key given to [`new`](Self::new).
+    pub fn key_set(mut self, key_set: impl Into<String>) -> Self {
+        self.options.key_set = Some(key_set.into());
+        self
     }
 
     /// Pin the token issuer to your Moonbase account id.
@@ -170,7 +194,8 @@ impl Builder {
     }
 
     /// An extra `User-Agent` segment for a layer built on top of this plugin, such
-    /// as `"MyFramework/2.0"`. Appended after the plugin's own.
+    /// as `"MyFramework/2.0"`. Appended after the plugin's own, and its product
+    /// tokens put ahead of the plugin's in the `x-mb-client` header.
     pub fn client_info(mut self, client_info: impl Into<String>) -> Self {
         self.options.client_info = Some(client_info.into());
         self

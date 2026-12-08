@@ -13,10 +13,11 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_moonbase::{MoonbaseExt, Presentation, UiConfig};
 
 /// The public demo store, so the example activates out of the box. Point these at
-/// your own store and product from the Moonbase dashboard.
+/// your own store and product, and the key set at your account's, from Account
+/// settings > Developer in your Moonbase account.
 const MOONBASE_ENDPOINT: &str = "https://demo.moonbase.sh";
 const MOONBASE_PRODUCT_ID: &str = "demo-app";
-const MOONBASE_PUBLIC_KEY: &str = include_str!("../moonbase-public-key.pem");
+const MOONBASE_KEY_SET: &str = include_str!("../moonbase-key-set.json");
 
 /// The paid feature: save the palette as CSS custom properties.
 ///
@@ -90,7 +91,7 @@ pub fn run() {
         // offline machine file.
         .plugin(tauri_plugin_dialog::init())
         .plugin(
-            tauri_plugin_moonbase::Builder::new(MOONBASE_ENDPOINT, MOONBASE_PRODUCT_ID, MOONBASE_PUBLIC_KEY)
+            tauri_plugin_moonbase::Builder::with_key_set(MOONBASE_ENDPOINT, MOONBASE_PRODUCT_ID, MOONBASE_KEY_SET)
                 .ui(activation_window)
                 .build(),
         )

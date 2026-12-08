@@ -50,6 +50,55 @@ pub(crate) fn sanitize_client_info(value: &str) -> String {
     result.trim_end_matches(' ').to_owned()
 }
 
+/// The product tokens of a `client_info` stack, as they come, leaving out its
+/// comments: the parenthesized parts, which may nest, and run to the end when left
+/// open.
+fn product_tokens(client_info: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut depth = 0usize;
+    for word in client_info.split(' ').filter(|word| !word.is_empty()) {
+        if depth == 0 && !word.starts_with('(') {
+            tokens.push(word);
+            continue;
+        }
+        for character in word.chars() {
+            match character {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+    }
+    tokens
+}
+
+/// The `x-mb-client` header: product tokens, outermost layer first, ending with this
+/// SDK's own, as every Moonbase SDK sends it. The layers come from `client_info`,
+/// which the `User-Agent` carries outermost last, so they are read in reverse.
+pub(crate) fn client_header(options: &LicensingOptions) -> String {
+    let client_info = options.client_info.as_deref().map(sanitize_client_info).unwrap_or_default();
+    let mut tokens = product_tokens(&client_info);
+    tokens.reverse();
+    let own = format!("moonbase-rs/{VERSION}");
+    tokens.push(&own);
+    tokens.join(" ")
+}
+
+/// The kids of the configured keys as the app lists them to Moonbase, for it to sign
+/// what it sends back with one of them: in `x-mb-signing-keys`, and in the device
+/// token for offline activation. A kid that can't be one item of a header's
+/// comma-separated list is left out.
+pub(crate) fn held_key_ids(key_ids: Vec<String>) -> Vec<String> {
+    let listable = |kid: &String| !kid.is_empty() && kid.bytes().all(|byte| byte.is_ascii_graphic() && byte != b',');
+    key_ids.into_iter().filter(listable).collect()
+}
+
+/// The `x-mb-signing-keys` header: [`held_key_ids`], or `None` with no key set.
+fn signing_keys_header(key_ids: Vec<String>) -> Option<String> {
+    let key_ids = held_key_ids(key_ids);
+    (!key_ids.is_empty()).then(|| key_ids.join(","))
+}
+
 pub(crate) fn endpoint_path(options: &LicensingOptions, path: &str) -> String {
     format!("{}{path}", trim_trailing_slashes(&options.endpoint))
 }
@@ -102,7 +151,7 @@ pub(crate) fn default_headers(options: &LicensingOptions, content_type: Option<&
     let mut headers = BTreeMap::from([
         ("Accept".to_owned(), "application/json, application/jwt, text/plain".to_owned()),
         ("User-Agent".to_owned(), user_agent),
-        ("x-mb-client".to_owned(), "moonbase-rs".to_owned()),
+        ("x-mb-client".to_owned(), client_header(options)),
     ]);
     if let Some(content_type) = content_type {
         headers.insert("Content-Type".into(), content_type.into());
@@ -477,6 +526,8 @@ pub struct LicenseClient {
     validator: Arc<LicenseValidator>,
     transport: Arc<dyn HttpTransport>,
     poll_gate: Arc<ActivationPollGate>,
+    /// Read from the validator, which holds the keys tokens are checked against.
+    signing_keys: Option<String>,
 }
 
 impl LicenseClient {
@@ -486,7 +537,18 @@ impl LicenseClient {
         validator: Arc<LicenseValidator>,
         transport: Arc<dyn HttpTransport>,
     ) -> Self {
-        Self { options: Arc::new(options), device_ids, validator, transport, poll_gate: Arc::default() }
+        let signing_keys = signing_keys_header(validator.key_ids());
+        Self { options: Arc::new(options), device_ids, validator, transport, poll_gate: Arc::default(), signing_keys }
+    }
+
+    /// The headers every license request carries, with `x-mb-signing-keys` when the
+    /// app holds a key set.
+    fn headers(&self, content_type: Option<&str>) -> BTreeMap<String, String> {
+        let mut headers = default_headers(&self.options, content_type);
+        if let Some(signing_keys) = &self.signing_keys {
+            headers.insert("x-mb-signing-keys".into(), signing_keys.clone());
+        }
+        headers
     }
 
     /// Start a browser activation. See
@@ -517,13 +579,8 @@ impl LicenseClient {
             "deviceName": device_name,
             "deviceSignature": device_id,
         });
-        let request = build_request(
-            options,
-            Method::Post,
-            url,
-            default_headers(options, Some("application/json")),
-            payload.to_string(),
-        );
+        let request =
+            build_request(options, Method::Post, url, self.headers(Some("application/json")), payload.to_string());
 
         let response = self.transport.send(&request)?;
         if !response.is_success() {
@@ -549,7 +606,7 @@ impl LicenseClient {
             &self.options,
             Method::Get,
             activation.request_url.clone(),
-            default_headers(&self.options, None),
+            self.headers(None),
             String::new(),
         );
         let response = self.transport.send(&request)?;
@@ -639,7 +696,7 @@ impl LicenseClient {
             &self.options,
             Method::Post,
             sub_products_path(&self.options),
-            default_headers(&self.options, Some("text/plain")),
+            self.headers(Some("text/plain")),
             token.to_owned(),
         );
         let response = self.transport.send(&request)?;
@@ -703,7 +760,7 @@ impl LicenseClient {
             &self.options,
             Method::Post,
             append_query(path, &client_query(&self.options)),
-            default_headers(&self.options, Some("text/plain")),
+            self.headers(Some("text/plain")),
             token.to_owned(),
         );
         self.transport.send(&request)
@@ -729,6 +786,41 @@ mod tests {
         assert_eq!(sanitize_client_info("\n\t "), "");
         assert_eq!(sanitize_client_info(&"x".repeat(1000)).len(), 256);
         assert!(sanitize_client_info(&"é".repeat(300)).len() <= 256);
+    }
+
+    fn header_for(client_info: Option<&str>) -> String {
+        let mut options = LicensingOptions::new("https://demo.moonbase.sh", "demo-app", "");
+        options.client_info = client_info.map(str::to_owned);
+        client_header(&options)
+    }
+
+    #[test]
+    fn the_client_header_names_every_layer_outermost_first() {
+        let own = format!("moonbase-rs/{VERSION}");
+        assert_eq!(header_for(None), own);
+        assert_eq!(header_for(Some(" \r\n ")), own);
+        assert_eq!(
+            header_for(Some("tauri-plugin-moonbase/1.0.0 (Tauri 2.12.4; macos)")),
+            format!("tauri-plugin-moonbase/1.0.0 {own}")
+        );
+        assert_eq!(
+            header_for(Some("tauri-plugin-moonbase/1.0.0 (Tauri 2.12.4; macos) my-framework/2.0 my-app/4.1")),
+            format!("my-app/4.1 my-framework/2.0 tauri-plugin-moonbase/1.0.0 {own}")
+        );
+        // Comments nest, and one left open runs to the end.
+        assert_eq!(header_for(Some("a/1 (x (y) z) b/2 (open c/3")), format!("b/2 a/1 {own}"));
+        assert_eq!(header_for(Some("a/1 (x)) b/2")), format!("b/2 a/1 {own}"));
+        // Sanitised as the User-Agent is, so nothing can break out of the header.
+        assert_eq!(header_for(Some("a/1\r\nX-Injected: 1")), format!("1 X-Injected: a/1 {own}"));
+    }
+
+    #[test]
+    fn the_signing_keys_header_lists_kids_a_header_can_carry() {
+        let kids = |list: &[&str]| list.iter().map(|kid| (*kid).to_owned()).collect::<Vec<_>>();
+        assert_eq!(signing_keys_header(kids(&["a", "b-_1"])).as_deref(), Some("a,b-_1"));
+        assert_eq!(signing_keys_header(kids(&["a,b", "c d", "e\r\n", "", "é", "f"])).as_deref(), Some("f"));
+        assert_eq!(signing_keys_header(Vec::new()), None);
+        assert_eq!(signing_keys_header(kids(&["a b"])), None);
     }
 
     #[test]

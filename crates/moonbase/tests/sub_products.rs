@@ -213,7 +213,7 @@ fn activate_sub_product_posts_the_license_to_the_add_ons_activation() {
     assert!(!query.contains("autoActivateSubProducts"));
     assert_eq!(request.body, "current-token");
     assert_eq!(request.headers["Content-Type"], "text/plain");
-    assert_eq!(request.headers["x-mb-client"], "moonbase-rs");
+    assert_eq!(request.headers["x-mb-client"], format!("tauri-plugin-moonbase/9.9 moonbase-rs/{}", moonbase::VERSION));
 
     assert_eq!(license.token, fresh);
     assert!(license.has_sub_product("strings"));

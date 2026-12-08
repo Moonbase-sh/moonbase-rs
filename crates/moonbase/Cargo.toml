@@ -1,6 +1,6 @@
 [package]
 name = "moonbase"
-description = "Moonbase license activation for desktop apps and audio plugins: browser and offline activation, local RS256 validation, revocation, add-ons, version-limited licenses and the cross-SDK device fingerprint."
+description = "Moonbase license activation for desktop apps and audio plugins: browser and offline activation, local RSA and post-quantum (ML-DSA) validation, revocation, add-ons, version-limited licenses and the cross-SDK device fingerprint."
 keywords = ["licensing", "activation", "moonbase", "license", "drm"]
 categories = ["authentication", "api-bindings"]
 readme = "README.md"
@@ -20,6 +20,11 @@ ureq-transport = ["dep:ureq"]
 
 [dependencies]
 base64 = "0.22"
+# The ML-DSA half of post-quantum license signatures. Pinned: a new version is a
+# change tests/vectors/signature-vectors.json has to pass before it ships. `alloc`
+# keeps its large values on the heap, so validating on a thread with a small stack
+# is safe.
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc"] }
 ring = "0.17"
 serde = { workspace = true }
 serde_json = { workspace = true }

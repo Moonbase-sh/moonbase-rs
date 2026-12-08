@@ -53,9 +53,11 @@ fn request_activation_posts_device_information_and_parses_the_response() {
         assert!(request.url.contains(part), "{} lacks {part}", request.url);
     }
     assert_eq!(request.headers["Content-Type"], "application/json");
-    assert_eq!(request.headers["x-mb-client"], "moonbase-rs");
+    assert_eq!(request.headers["x-mb-client"], format!("tauri-plugin-moonbase/9.9 moonbase-rs/{}", moonbase::VERSION));
     assert!(request.headers["User-Agent"].starts_with(&format!("moonbase-rs/{} ", moonbase::VERSION)));
     assert!(request.headers["User-Agent"].ends_with("tauri-plugin-moonbase/9.9 (Tauri 2; TestOS)"));
+    // Configured with the PEM alone, the app names no keys.
+    assert!(!request.headers.contains_key("x-mb-signing-keys"));
     assert_eq!(request.connect_timeout, Duration::from_millis(1234));
     assert_eq!(request.request_timeout, Duration::from_millis(5678));
 
@@ -93,6 +95,74 @@ fn client_info_reads_outermost_last_and_cannot_inject_headers() {
     let capped = user_agent(&"x".repeat(1000));
     assert!(capped.starts_with(&base));
     assert!(capped.len() < base.len() + 1 + 257);
+}
+
+#[test]
+fn x_mb_client_names_every_layer_outermost_first_ending_with_this_sdk() {
+    let header = |client_info: Option<&str>| {
+        let mut options = options();
+        options.client_info = client_info.map(str::to_owned);
+        let f = fixture_with(
+            options,
+            [activation_response()],
+            Arc::new(MemoryLicenseStore::new()),
+            "Test Device",
+            DEVICE_ID,
+        );
+        f.licensing.request_activation(ActivationMethod::Online).unwrap();
+        f.transport.requests()[0].headers["x-mb-client"].clone()
+    };
+    let own = format!("moonbase-rs/{}", moonbase::VERSION);
+    assert_eq!(header(None), own);
+    assert_eq!(header(Some("tauri-plugin-moonbase/1.0 (Tauri 2; macos)")), format!("tauri-plugin-moonbase/1.0 {own}"));
+    assert_eq!(
+        header(Some("tauri-plugin-moonbase/1.0 (Tauri 2; macos) MyApp/4.1.0")),
+        format!("MyApp/4.1.0 tauri-plugin-moonbase/1.0 {own}")
+    );
+    assert!(!header(Some("MyApp/4.1.0\r\nX-Injected: 1")).contains(['\r', '\n']));
+}
+
+#[test]
+fn every_license_request_names_the_keys_of_the_key_set() {
+    let hybrid = Hybrid::MlDsa44Es256.key().jwk("hybrid-kid");
+    let ml_dsa_65 = Hybrid::MlDsa65Es384.key().jwk("ml-dsa-65-kid");
+    let unsupported = json!({"kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "kid": "ed-kid", "x": "AAAA"});
+    let keys = key_set(&[rsa_jwk("rsa-kid", Signer::Moonbase), unsupported, hybrid, ml_dsa_65]);
+    let mut options = LicensingOptions::with_key_set("https://demo.moonbase.sh/", "demo-app", keys);
+    options.account_id = Some("tenant-1".into());
+    let token = make_token_naming("rsa-kid", &claims());
+    let catalog = r#"{"currency":"EUR","subProducts":[]}"#;
+    let f = fixture_with(
+        options,
+        [
+            activation_response(),
+            ok(token.clone()),
+            ok(token.clone()),
+            ok(""),
+            ok(token.clone()),
+            ok(token.clone()),
+            ok(catalog),
+        ],
+        Arc::new(MemoryLicenseStore::new()),
+        "Test Device",
+        DEVICE_ID,
+    );
+    let client = f.licensing.client();
+    client.request_activation(ActivationMethod::Online).unwrap();
+    client.get_requested_activation(&poll_request()).unwrap().unwrap();
+    client.validate_token_online(&token).unwrap();
+    client.revoke_activation(&token).unwrap();
+    client.activate_sub_product(&token, "strings").unwrap();
+    client.request_sub_product_trial(&token, "strings").unwrap();
+    client.list_sub_products(&token).unwrap();
+
+    let requests = f.transport.requests();
+    assert_eq!(requests.len(), 7);
+    for request in &requests {
+        // The kids this version can verify with, in the set's order.
+        assert_eq!(request.headers["x-mb-signing-keys"], "rsa-kid,hybrid-kid,ml-dsa-65-kid", "{}", request.url);
+        assert_eq!(request.headers["x-mb-client"], format!("moonbase-rs/{}", moonbase::VERSION), "{}", request.url);
+    }
 }
 
 #[test]

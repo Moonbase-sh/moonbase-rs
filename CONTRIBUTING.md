@@ -35,37 +35,46 @@ Ubuntu, install `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicato
   grace period and throttling, revocation and offline licenses, stores and the
   cross-process lock (including a test that runs several processes against one license
   file), the device id resolvers, and the bundled transport against a local server.
-- `crates/moonbase/tests/fingerprint_vectors.rs` and the vector tests in
-  `crates/moonbase/tests/release_access.rs` run the cross-SDK conformance vectors.
+- `crates/moonbase/tests/fingerprint_vectors.rs`, the vector tests in
+  `crates/moonbase/tests/release_access.rs`, and the tests in
+  `crates/moonbase/src/signing.rs` run the cross-SDK conformance vectors.
+  `crates/moonbase/tests/key_set.rs` covers key sets and ML-DSA-65-ES384 and
+  ML-DSA-44-ES256 licenses through the validator.
 - `crates/tauri-plugin-moonbase/tests/` drives the plugin's state machine on Tauri's
   mock runtime with a scripted Moonbase. `typescript.rs` there fails when
   `guest-js/index.d.ts`, which is written by hand, misses a field or value the plugin
   sends the frontend.
 - `crates/moonbase/tests/live.rs` runs a whole activation against a real store. It is
-  off unless `MOONBASE_LIVE_TESTS=1`, and uses the public demo store unless
-  `MOONBASE_ENDPOINT`, `MOONBASE_PRODUCT_ID`, `MOONBASE_PUBLIC_KEY` and
-  `MOONBASE_ACCOUNT_ID` say otherwise.
+  off unless `MOONBASE_LIVE_TESTS=1`, and uses the public demo store and its key set
+  unless `MOONBASE_ENDPOINT`, `MOONBASE_PRODUCT_ID`, `MOONBASE_KEY_SET` (or
+  `MOONBASE_PUBLIC_KEY`, or both) and `MOONBASE_ACCOUNT_ID` say otherwise.
 
-Test tokens are signed with the throwaway keys in `tests/fixtures/`. They sign nothing
-outside the tests.
+Test tokens are signed with the throwaway keys in `tests/fixtures/`, and hybrid ones
+with keys the tests make as they run. They sign nothing outside the tests.
 
 ### Conformance vectors
 
-`crates/moonbase/tests/vectors/` holds verbatim copies of two files shipped in
-`@moonbase.sh/licensing`: `fingerprint-vectors.json`, which pins down the device id, and
+`crates/moonbase/tests/vectors/` holds verbatim copies of three files shipped in
+`@moonbase.sh/licensing`: `fingerprint-vectors.json`, which pins down the device id,
 `release-access-vectors.json`, which pins down which versions a license that covers
-only some of them covers. Refresh them from there, never by hand:
+only some of them covers, and `signature-vectors.json`, which pins down which key
+checks a token's signature and how, both post-quantum composites and RFC 10073's own
+test signatures included. Refresh them from there, never by hand:
 
 ```sh
 npm pack @moonbase.sh/licensing
-for file in fingerprint-vectors.json release-access-vectors.json; do
+for file in fingerprint-vectors.json release-access-vectors.json signature-vectors.json; do
   tar -xOf moonbase.sh-licensing-*.tgz "package/$file" > "crates/moonbase/tests/vectors/$file"
 done
 ```
 
 If the fingerprint spec version changes, `vectors_pin_the_spec_version_this_sdk_implements`
-fails first. The fingerprint-parity workflow checks both files against the published
-package.
+fails first. The fingerprint-parity workflow checks all three files against the
+published package.
+
+The ML-DSA half of the post-quantum composites comes from RustCrypto's `ml-dsa`,
+pinned to an exact version in `crates/moonbase/Cargo.toml`. Treat a bump as a change
+to signature verification: `signature-vectors.json` has to pass on it.
 
 ## The activation window
 

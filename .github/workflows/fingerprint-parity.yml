@@ -22,6 +22,7 @@ on:
       - 'crates/moonbase/src/platform/**'
       - 'crates/moonbase/tests/vectors/fingerprint-vectors.json'
       - 'crates/moonbase/tests/vectors/release-access-vectors.json'
+      - 'crates/moonbase/tests/vectors/signature-vectors.json'
       - 'crates/moonbase/examples/device_id.rs'
       - '.github/workflows/fingerprint-parity.yml'
       - '.github/scripts/check-fingerprint-parity.mjs'
@@ -33,6 +34,7 @@ on:
       - 'crates/moonbase/src/platform/**'
       - 'crates/moonbase/tests/vectors/fingerprint-vectors.json'
       - 'crates/moonbase/tests/vectors/release-access-vectors.json'
+      - 'crates/moonbase/tests/vectors/signature-vectors.json'
       - 'crates/moonbase/examples/device_id.rs'
       - '.github/workflows/fingerprint-parity.yml'
       - '.github/scripts/check-fingerprint-parity.mjs'
@@ -76,6 +78,9 @@ jobs:
           # Which versions a license that covers only some of them covers. Every SDK
           # and the backend must agree on these too.
           cmp "$reference/release-access-vectors.json" crates/moonbase/tests/vectors/release-access-vectors.json
+          # Which key checks a license token's signature, and how. Every SDK must
+          # agree on these too.
+          cmp "$reference/signature-vectors.json" crates/moonbase/tests/vectors/signature-vectors.json
 
       - name: This SDK's device id
         shell: bash

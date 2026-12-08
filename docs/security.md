@@ -9,9 +9,15 @@ deliberately.
 
 ## What the SDK guarantees
 
-- **Only Moonbase can mint a license.** Every token is an RS256 JWT verified against
-  the public key you embed, with the algorithm pinned. `none`, HMAC and anything else
-  are refused.
+- **Only Moonbase can mint a license.** Every token is a JWT verified against the keys
+  you embed, your account's key set, never against a key the token brings. Each key
+  verifies one algorithm: RS256, or a post-quantum composite, ML-DSA-65-ES384
+  (ML-DSA-65 with ECDSA P-384) or ML-DSA-44-ES256 (ML-DSA-44 with ECDSA P-256), which
+  holds only when both halves verify. A token naming a key in the set is checked
+  against that key alone, and its header's `alg` only chooses among the keys you
+  embed. `none`, HMAC and
+  anything else are refused, and so is a token that isn't strict compact JWS (base64url
+  without padding), the same rules every Moonbase SDK follows.
 - **A license is bound to your product.** The `aud` claim must contain your product id,
   and if you set an account id the issuer must match too.
 - **A license is bound to one machine, and the binding is recomputed rather than read.**
