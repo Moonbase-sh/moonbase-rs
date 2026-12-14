@@ -3,14 +3,30 @@ name: Release
 on:
   push:
     branches: [main]
+  # Publishes a release that is already tagged to crates.io, for one whose publish
+  # failed or never ran (see When publishing fails in CONTRIBUTING.md). Re-running the
+  # release's own run does not do this. Lives in this file because crates.io's trusted
+  # publishing trusts this workflow by its file name.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag to publish, such as v0.3.0
+        required: true
+        type: string
 
+# A manual publish from main shares the group with releases, so the two never run at
+# once.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    # crates.io's trusted publishing requires this environment, which only main can
+    # deploy to.
+    environment: crates-io
     permissions:
       contents: write
       issues: write
@@ -44,18 +60,63 @@ jobs:
             git tag v0.0.0 "$(git rev-list --max-parents=0 HEAD | tail -n 1)"
           fi
 
-      # Once trusted publishing is set up for both crates on crates.io (see
-      # CONTRIBUTING.md), set the repository variable CRATES_IO_TRUSTED_PUBLISHING to
-      # true and this trades the workflow's identity for a short-lived token.
+      # Trades the workflow's identity for a crates.io token that lasts the run. Asked
+      # for on every run, release or not, so a broken trusted publishing setup fails
+      # here before semantic-release does anything.
       - name: Authenticate to crates.io
         id: crates-io
-        if: vars.CRATES_IO_TRUSTED_PUBLISHING == 'true'
         uses: rust-lang/crates-io-auth-action@v1
 
+      # semantic-release checks for the token before it looks at the commits
+      # (scripts/publish-crates.sh --check), so a release never goes out without it.
       - name: Run semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Trusted publishing's token, else a CARGO_REGISTRY_TOKEN secret, else
-          # none: then the release is cut without publishing the crates.
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
         run: npx semantic-release
+
+  publish:
+    name: Publish ${{ inputs.tag }} to crates.io
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      # For crates.io's trusted publishing.
+      id-token: write
+
+    steps:
+      - name: Check the tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$TAG' is not a release tag such as v0.3.0"
+            exit 1
+          fi
+
+      # The publish script from this branch, run against the tag's sources: an older
+      # tag's own copy may not know how to finish a partial publish.
+      - uses: actions/checkout@v4
+        with:
+          path: tooling
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: release
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Authenticate to crates.io
+        id: crates-io
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish
+        working-directory: release
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
+          TAG: ${{ inputs.tag }}
+        run: ../tooling/scripts/publish-crates.sh "${TAG#v}"

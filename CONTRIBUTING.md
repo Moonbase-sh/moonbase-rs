@@ -115,7 +115,7 @@ departs from it on purpose, say so in `docs/core-sdk.md`.
 | Script | Purpose |
 | --- | --- |
 | `scripts/bump-version.sh` | Stamp a new version across the repo. Run by semantic-release, not by hand |
-| `scripts/publish-crates.sh` | Publish both crates to crates.io. Run by semantic-release, when the workflow has a token |
+| `scripts/publish-crates.sh` | Check for a crates.io token before a release, and publish whichever of the two crates crates.io lacks at a version. Run by semantic-release and the Release workflow's manual publish, not by hand |
 | `.github/scripts/check-fingerprint-parity.mjs` | Compare this SDK's device id with `@moonbase.sh/licensing`'s, for the parity workflow |
 
 ## CI
@@ -125,7 +125,7 @@ departs from it on purpose, say so in `docs/core-sdk.md`.
 | [CI](.github/workflows/ci.yml) | Format, clippy (with and without the bundled transport), docs and a publish dry run; tests on Linux, macOS and Windows; an iOS build; the minimum Rust version; and, on `main`, a live activation against the demo store |
 | [Fingerprint parity](.github/workflows/fingerprint-parity.yml) | Proves on real hardware, per OS, that this SDK and `@moonbase.sh/licensing` compute the same device id. Path-filtered to changes that can move the id |
 | [PR Title](.github/workflows/pr-title.yml) | Enforces the Conventional Commits PR title |
-| [Release](.github/workflows/release.yml) | semantic-release, on every push to `main` |
+| [Release](.github/workflows/release.yml) | semantic-release, on every push to `main`. Run by hand to publish a tag to crates.io (see [When publishing fails](#when-publishing-fails)) |
 
 Run the parity workflow by hand (`workflow_dispatch`) after a `@moonbase.sh/licensing`
 release, which can break parity without anything here changing.
@@ -145,15 +145,17 @@ removing the `releaseRules` entry in `.releaserc.json`.
 
 A release:
 
-1. Works out the version from the commits since the last `v*` tag.
-2. Writes `CHANGELOG.md`, and the version everywhere it lives
+1. Checks it has a crates.io token (`scripts/publish-crates.sh --check`), and stops if
+   not, before anything else.
+2. Works out the version from the commits since the last `v*` tag.
+3. Writes `CHANGELOG.md`, and the version everywhere it lives
    (`scripts/bump-version.sh`): the workspace version and its dependency table in
    `Cargo.toml`, `Cargo.lock`, the frontend bindings' `package.json`, and the version
    (major.minor) the install snippets in `README.md`, `docs/core-sdk.md` and
    `docs/tauri.md` name.
-3. Commits that as `chore(release): x.y.z [skip ci]`, tags it `vx.y.z`, and pushes both.
-4. Publishes both crates to crates.io (`scripts/publish-crates.sh`), when the workflow
-   has a token for it, and creates the GitHub release.
+4. Commits that as `chore(release): x.y.z [skip ci]`, tags it `vx.y.z`, and pushes both.
+5. Creates the GitHub release, then publishes both crates to crates.io
+   (`scripts/publish-crates.sh`).
 
 `bump-version.sh` checks every rewrite, so a moved or reformatted version-bearing line
 fails the release rather than shipping a half-bumped tree. If you move one, update that
@@ -162,28 +164,56 @@ unstamped or stamped and then thrown away.
 
 ### Publishing to crates.io
 
-The release workflow publishes with whichever token it has: one from crates.io's
-trusted publishing when the repository variable `CRATES_IO_TRUSTED_PUBLISHING` is
-`true`, else a `CARGO_REGISTRY_TOKEN` secret. With neither, releases are cut without
-publishing. Trusted publishing is the one to keep, since nothing long-lived is stored,
-but crates.io offers it only for a crate that already exists, so the first version goes
-out with a token:
+Releases publish with crates.io's
+[trusted publishing](https://crates.io/docs/trusted-publishing): the Release workflow
+trades its GitHub identity for a token that lasts the run, so no long-lived token is
+stored anywhere. Each crate's settings on crates.io trust the workflow `release.yml` in
+`Moonbase-sh/moonbase-rs`, run in the `crates-io` environment, which only `main` can
+deploy to.
 
-1. Sign in to [crates.io](https://crates.io) with GitHub, verify an email address, and
-   create an API token (Account Settings, API Tokens) with the `publish-new` and
-   `publish-update` scopes, limited to the crates `moonbase` and
-   `tauri-plugin-moonbase`, expiring in a day or so.
-2. Publish the first time, either way:
-   - From the release tag, locally: `git checkout vX.Y.Z`, `cargo login`, then
-     `cargo publish --workspace`.
-   - Or let the release do it: add the token as the repository secret
-     `CARGO_REGISTRY_TOKEN` before the release runs.
-3. On each crate's page on crates.io (Settings, Trusted Publishing), add a GitHub
-   publisher: owner `Moonbase-sh`, repository `moonbase-rs`, workflow `release.yml`.
-4. Set the repository variable `CRATES_IO_TRUSTED_PUBLISHING` to `true`, then delete
-   the `CARGO_REGISTRY_TOKEN` secret, if you added one, and revoke the token.
-5. Add the other maintainers as owners (`cargo owner --add <github-login> moonbase`,
-   and the same for `tauri-plugin-moonbase`), so the crates don't hang on one account.
+The workflow asks for the token on every run, release or not, and semantic-release
+checks it has one before it looks at the commits. A release that couldn't publish
+fails before it commits, tags or pushes anything.
+
+#### When publishing fails
+
+Publishing is the last step, after the tag and the GitHub release. If it fails there
+(crates.io is down, say, or turns a crate away), the run fails, semantic-release opens
+an issue, and the version is tagged and released on GitHub without being on crates.io.
+
+Don't re-run that run. It checks out the commit before the release commit, so
+semantic-release finds `main` ahead of it and stops without publishing, and the run
+comes out green. Instead, run the Release workflow by hand from `main` with the tag
+(Actions, Release, Run workflow), or:
+
+```sh
+gh workflow run release.yml --ref main -f tag=vX.Y.Z
+```
+
+That publishes whichever of the two crates crates.io doesn't have at that version, so
+it is safe to run again after a partial publish, and does nothing for a version that is
+already out. It runs the publish script from `main` against the tag's sources.
+
+#### Setting it up
+
+Both crates are set up already. For a new crate, or after renaming the workflow file
+or the environment (either breaks publishing until crates.io matches):
+
+1. In the repository's settings (Environments), create `crates-io` and limit its
+   deployment branches to `main`.
+2. On each crate's page on crates.io (Settings, Trusted Publishing), add a GitHub
+   publisher: owner `Moonbase-sh`, repository `moonbase-rs`, workflow `release.yml`,
+   environment `crates-io`.
+
+crates.io offers trusted publishing only for a crate that already exists, so a new
+crate's first version goes out by hand. The same works whenever the workflow can't
+publish: from the release tag, `git checkout vX.Y.Z`, then `cargo login` with an API
+token (crates.io Account Settings, API Tokens) scoped to the crates and expiring in a
+day or so, then `cargo publish --workspace`, then revoke the token.
+
+Keep more than one owner on each crate (`cargo owner --add <github-login> moonbase`, and
+the same for `tauri-plugin-moonbase`), so the crates and their publishing settings don't
+hang on one account.
 
 CI's lint job runs `cargo publish --workspace --dry-run` on every pull request, which
 builds both crates from their packaged sources alone, so a release can publish without
