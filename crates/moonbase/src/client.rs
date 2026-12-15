@@ -632,13 +632,27 @@ impl LicenseClient {
     /// Re-validate a token against the API, unconditionally. Most callers want the
     /// throttled, grace-period-aware
     /// [`Licensing::validate_token_online`](crate::Licensing::validate_token_online).
+    ///
+    /// The token isn't checked on the device first, so this also swaps one the app
+    /// can't verify ([`Error::UnverifiableSignature`]) for one it can: Moonbase
+    /// checks it against every key the account has had, and answers with a license
+    /// signed with a key the app holds. The answer is checked on the device like
+    /// any other, and one that still can't be verified fails with
+    /// [`Error::LicenseInvalid`].
     pub fn validate_token_online(&self, token: &str) -> Result<License> {
         let response = self.post_token(&license_path(&self.options, "validate"), token)?;
         if !response.is_success() {
             return Err(self.error_for_license_problem(&response));
         }
         ensure_token_response(&response)?;
-        self.validator.validate_token(&response.body)
+        self.validator.validate_token(&response.body).map_err(|error| match error {
+            // Moonbase's answer is final: asking again would only get another one
+            // signed with a key the app doesn't hold.
+            Error::UnverifiableSignature(_) => {
+                Error::LicenseInvalid("Moonbase answered with a license signed with a key this app doesn't hold".into())
+            }
+            error => error,
+        })
     }
 
     /// Release this activation's seat on the server. Fails with

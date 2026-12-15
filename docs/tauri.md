@@ -279,7 +279,8 @@ The rest of the state:
   It is also false once Moonbase has refused to revoke the license held, which can be a
   validation behind the seller's setting, until a newer copy of the license arrives.
 - `lockReason`: `deactivated`, `expired`, `invalid`, `unverified` or `notCovered`, so
-  the welcome screen can say why the app locked.
+  the welcome screen can say why the app locked. `unverified` also covers a license
+  signed with a key the app doesn't hold that Moonbase couldn't be asked about yet.
 - `activation.browserOpenFailed`: the browser couldn't be opened for the activation
   link. Put the link, or a way to copy it, front and centre.
 - `notCovered`: the license that doesn't cover this version (still stored), the
@@ -452,7 +453,12 @@ From Rust, `check_update()` and `update_download_url()` do the same, and
   license locks as `expired`. An expired offline license is removed; a license that
   doesn't cover this version shows as `notCovered`; a license bound to another device
   locks as `invalid`; one that cannot be checked past the grace period locks as
-  `unverified`. A network failure inside the grace period keeps it.
+  `unverified`. A network failure inside the grace period keeps it. A license signed
+  with a key the app doesn't hold, such as an RSA-signed one in an app whose key set
+  leaves the RSA key out, is [swapped with Moonbase](core-sdk.md#the-key-set) for one
+  it can verify. While Moonbase can't be reached it locks as `unverified` and stays
+  stored for the next launch to ask again, and a refusal locks as `invalid` or
+  `expired`.
 - **While activating** the request is polled every 2 seconds until it lands, fails for
   good, or is cancelled.
 - **Every 2 seconds**, with no network, the license file is checked for changes made
@@ -462,6 +468,12 @@ From Rust, `check_update()` and `update_download_url()` do the same, and
   add-on that runs out changes the state, and gets one online check in case it was
   bought or renewed. A day going by on a countdown (trial days left) changes the state
   too, so a screen left open keeps up.
+- **When another process saves a license the app can't verify**, as Moonbase Hub
+  saves RSA-signed ones, it is swapped with Moonbase once for that change to the file,
+  as at startup. Without an answer nothing changes until the file does, or the next
+  launch. A copy of the activation the app already holds is left alone: another build
+  of the app with other keys stored it, and swapping it would only have the two
+  rewrite the file back and forth.
 - **After an add-on's buy link opened**, coming back to the app from the browser
   re-checks the license and lists the add-ons again.
 - **On exit** waits for another process's license lock are cancelled, so quitting is

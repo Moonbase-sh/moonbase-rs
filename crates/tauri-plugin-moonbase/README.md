@@ -1,11 +1,11 @@
 # tauri-plugin-moonbase
 
 [Moonbase](https://moonbase.sh) license activation for Tauri 2 apps. Register the
-plugin and it validates the stored license at startup, runs browser and offline
-activation, trials, deactivation, add-ons and update downloads, locks with an upgrade
-offer when a license doesn't cover the running version, watches for expiry and for
-other instances, and presents a finished, themeable activation window whenever the app
-is locked.
+plugin and it validates the stored license at startup, swapping one signed with a key
+the app doesn't hold for one it can verify, runs browser and offline activation,
+trials, deactivation, add-ons and update downloads, locks with an upgrade offer when a
+license doesn't cover the running version, watches for expiry and for other instances,
+and presents a finished, themeable activation window whenever the app is locked.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Moonbase-sh/moonbase-rs/main/assets/activation-welcome.png" width="49%"

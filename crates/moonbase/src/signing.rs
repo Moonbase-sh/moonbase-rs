@@ -73,33 +73,55 @@ impl SigningKeySet {
 
     /// Whether a key in the set verifies the token's signature. The payload is not
     /// read.
+    #[cfg(test)]
     pub(crate) fn verifies(&self, token: &str) -> bool {
+        self.check(token) == SignatureCheck::Verified
+    }
+
+    /// What the set makes of the token's signature: verified, not verified by any
+    /// key it holds, or not a signed token at all. The payload is not read.
+    pub(crate) fn check(&self, token: &str) -> SignatureCheck {
         let mut parts = token.split('.');
         let (Some(header), Some(payload), Some(signature), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
         else {
-            return false;
+            return SignatureCheck::Malformed;
         };
         // Compact JWS segments are base64url without padding. Anything else is
         // refused rather than decoded leniently, as every Moonbase SDK does.
         if ![header, payload, signature].into_iter().all(is_base64url) {
-            return false;
+            return SignatureCheck::Malformed;
         }
         let Some((alg, kid)) = read_header(header) else {
-            return false;
+            return SignatureCheck::Malformed;
         };
         let Ok(signature) = base64url_decode(signature) else {
-            return false;
+            return SignatureCheck::Malformed;
         };
         let signing_input = &token.as_bytes()[..header.len() + 1 + payload.len()];
 
         // The header's alg is trusted only to choose among the keys the app was given.
         let named = kid.and_then(|kid| self.keys.iter().find(|key| key.kid.as_deref() == Some(kid.as_str())));
-        match named {
+        let verified = match named {
             Some(key) => key.alg() == alg && key.verify(signing_input, &signature),
             None => self.keys.iter().filter(|key| key.alg() == alg).any(|key| key.verify(signing_input, &signature)),
-        }
+        };
+        if verified { SignatureCheck::Verified } else { SignatureCheck::NotVerified }
     }
+}
+
+/// What a [`SigningKeySet`] makes of a token's signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignatureCheck {
+    /// A key in the set verifies it.
+    Verified,
+    /// A well-formed token no key in the set verifies: none is for its alg and
+    /// kid, or the one that is doesn't verify it. A forgery, or a license signed
+    /// with a key the app was built without, which only Moonbase can tell apart.
+    NotVerified,
+    /// Not a compact JWS: a segment that isn't unpadded base64url, or a header that
+    /// can't be read.
+    Malformed,
 }
 
 impl std::fmt::Debug for SigningKeySet {

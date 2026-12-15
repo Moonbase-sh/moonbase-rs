@@ -85,6 +85,15 @@ Developer, also served at `https://<account-id>.moonbase.sh/api/key/jwks/license
   P-256), which earlier accounts hold. Keys of other kinds are ignored.
 - The SDK lists its keys in the `x-mb-signing-keys` header. Moonbase signs with your
   account's signing key only for apps that hold it, and with RSA otherwise.
+- A set without the RSA key is the only way to refuse a forged RSA signature, but it
+  refuses genuine RSA-signed licenses too, such as one already on a device or saved by
+  Moonbase Hub. So `validate_token_online`, and with it `load_and_validate`, sends a
+  license no key the app holds verifies to Moonbase once. Moonbase checks it against
+  every key your account has had and answers with one signed with a key the app
+  holds, which is checked and stored like any refreshed license. Nothing in the
+  license is trusted until then, not even that it is offline, so without an answer it
+  fails, with no grace period. A malformed token, or one for another product or
+  account, fails on the device without a request.
 - A key set that isn't JSON, or has no key this version can use, fails `build()` with
   `Error::Configuration`.
 
@@ -155,8 +164,9 @@ match licensing.load_and_validate()? {
 `load_and_validate` loads the stored license and checks it with
 `validate_token_online(token)`, which validates locally (signature, audience, issuer,
 device, expiry), then re-validates against the API when it is due, and persists the
-refreshed license. A refusal leaves the stored license in place, so the app decides what
-it means: see the example on `load_and_validate`, and
+refreshed license. A license whose signature no key the app holds verifies is
+[swapped with Moonbase](#the-key-set) instead. A refusal leaves the stored license in
+place, so the app decides what it means: see the example on `load_and_validate`, and
 [Licenses that cover some versions](#licenses-that-cover-some-versions) for the one
 refusal not to delete it for. Two options govern the check:
 
@@ -380,6 +390,7 @@ trying again can help:
 | --- | --- | --- |
 | `Api` | No definitive answer: unreachable (`status_code()` 0), rate limited (429), failing (5xx), or something other than the API answered, such as a captive portal | Retry later; `retry_after()` says when, if the server did |
 | `LicenseInvalid` | Refused for good: bad signature or product, revoked | Lock, offer to activate again |
+| `UnverifiableSignature` | On the device: no key the app holds verifies the signature, so it is forged or signed with a key the app was built without (`error_type()` is `LicenseInvalid`) | Lock; `validate_token_online` [asks Moonbase](#the-key-set) for one the app can verify |
 | `DeviceMismatch` | Genuine, but bound to another device (the message says whether a fingerprint version differs) | Lock, offer to activate again |
 | `ReleaseNotCovered` | Valid, but doesn't cover `application_version` | Lock, keep the license, and [offer the upgrade](#licenses-that-cover-some-versions) |
 | `LicenseExpired` | A trial ended, or a subscription lapsed | Lock, offer to buy |
@@ -392,9 +403,9 @@ trying again can help:
 | `OperationNotSupported` | The call can't apply to this license: revoking an offline or trial license, an add-on it can't take | Keep the license |
 | `LicenseNotRevocable` | Only the seller can revoke this activation; no verdict on the license | Keep the license, stop offering to deactivate |
 
-`is_license_invalid()` is true for `LicenseInvalid`, `DeviceMismatch` and
-`ReleaseNotCovered`, so a check for "refused" covers all three; the grace period relies
-on that. Match `ReleaseNotCovered` first to keep the license.
+`is_license_invalid()` is true for `LicenseInvalid`, `UnverifiableSignature`,
+`DeviceMismatch` and `ReleaseNotCovered`, so a check for "refused" covers all four; the
+grace period relies on that. Match `ReleaseNotCovered` first to keep the license.
 
 How each call maps what the API returns:
 
@@ -407,6 +418,7 @@ How each call maps what the API returns:
 | `validate_token_online`, `revoke_activation` | 400 | `LicenseInvalid`, or `LicenseExpired` when `errorType` is `LicenseExpired`, or `ReleaseNotCovered` when it is `ReleaseNotCovered` |
 | | `errorType: LicenseNotRevocable`, whatever the status (`/revoke` sends it as a 403) | `LicenseNotRevocable` |
 | | any other 403, or a 404 | `Api`, covered by the grace period |
+| `validate_token_online` | 2xx with a license no key the app holds verifies | `LicenseInvalid`, without asking again |
 | `activate_sub_product`, `request_sub_product_trial`, `list_sub_products` | 400 with `errorType` `LicenseInvalid`, `LicenseRevoked` or `LicenseActivationRevoked` | `LicenseInvalid` (`LicenseExpired` for `LicenseExpired`) |
 | | 400 with `errorType: NoEligibleLicense` | `NoEligibleLicense` |
 | | any other 400 | `OperationNotSupported` with the server's reason |

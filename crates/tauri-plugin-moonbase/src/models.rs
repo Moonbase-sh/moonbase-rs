@@ -44,7 +44,9 @@ pub enum LockReason {
     Expired,
     /// Moonbase no longer accepts it: revoked, or bound to another device.
     Invalid,
-    /// It could not be checked online within the offline grace period.
+    /// It could not be checked online within the offline grace period, or it is
+    /// signed with a key this app doesn't hold and Moonbase couldn't be asked for
+    /// one it can check. It stays stored, and the next launch asks again.
     Unverified,
     /// It doesn't cover this version of the app. It stays stored; see
     /// [`LicenseState::not_covered`].

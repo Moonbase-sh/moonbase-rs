@@ -12,7 +12,7 @@ use crate::sub_product::SubProductCatalog;
 use crate::time::age;
 use crate::types::{ActivationMethod, ActivationRequest, License, LicensingOptions, Platform};
 use crate::url::trim_trailing_slashes;
-use crate::validator::{LicenseValidator, license_expired};
+use crate::validator::{LicenseValidator, claimed_activation_id, license_expired};
 
 /// The SDK's entry point: activation, validation, offline licenses, revocation,
 /// add-ons and storage, for one product.
@@ -211,7 +211,9 @@ impl Licensing {
     /// when nothing is stored. What to do at startup. A stored online license that
     /// has expired is checked with Moonbase before it fails with
     /// [`Error::LicenseExpired`], so a subscription renewed while the app was
-    /// closed carries on.
+    /// closed carries on. A stored license the app can't verify, such as an
+    /// RSA-signed one in an app whose key set leaves the RSA key out, is swapped
+    /// with Moonbase for one it can, which is stored in its place.
     ///
     /// The stored license stays where it is whatever the answer, so the app
     /// decides what a refusal means:
@@ -228,7 +230,8 @@ impl Licensing {
     ///     Err(Error::ReleaseNotCovered(refusal)) => { /* refusal.upgrade_url() */ }
     ///     // Revoked, bound elsewhere, or a trial or subscription that ended.
     ///     Err(error) if error.is_license_rejection() => licensing.store().delete_local_license()?,
-    ///     // No answer past the grace period: locked until it can be checked.
+    ///     // No answer past the grace period, or none for a license the app
+    ///     // can't verify: locked until it can be checked.
     ///     Err(error) => return Err(error),
     /// }
     /// # Ok(())
@@ -279,7 +282,9 @@ impl Licensing {
 
     /// Validate a token locally, with no network: signature, audience, issuer,
     /// device and expiry, and, for a license that covers only some versions,
-    /// `application_version` ([`Error::ReleaseNotCovered`]).
+    /// `application_version` ([`Error::ReleaseNotCovered`]). A signature no key the
+    /// app holds verifies fails with [`Error::UnverifiableSignature`], which
+    /// [`validate_token_online`](Self::validate_token_online) asks Moonbase about.
     pub fn validate_token_local(&self, token: &str) -> Result<License> {
         self.validator.validate_token(token)
     }
@@ -358,6 +363,17 @@ impl Licensing {
     ///   [`Error::LicenseExpired`] unless Moonbase answers with a license that
     ///   hasn't: no answer leaves the expiry standing, grace period or not.
     /// - Offline-activated licenses never contact the API.
+    /// - A token no key the app holds verifies ([`Error::UnverifiableSignature`]),
+    ///   such as an RSA-signed one in an app whose key set leaves the RSA key out,
+    ///   or one Moonbase Hub saved there, is sent to Moonbase once, which checks it
+    ///   against every key the account has had and answers with a license signed
+    ///   with a key the app holds. Nothing in the token is trusted until then, not
+    ///   even that it is offline or when it was last validated, so neither the
+    ///   throttle nor the grace period applies: without an answer, the failure
+    ///   propagates. The answer is checked on the device and persisted as a
+    ///   refreshed license is, and one that still can't be verified fails with
+    ///   [`Error::LicenseInvalid`]. A malformed token, an unsupported algorithm or
+    ///   another product's or account's token fails without a request.
     /// - A license that doesn't cover `application_version` fails with
     ///   [`Error::ReleaseNotCovered`]. Moonbase judges that for an online license,
     ///   since it knows of an upgrade bought since the token was issued, which the
@@ -382,7 +398,11 @@ impl Licensing {
         // Everything but the expiry, which only Moonbase can settle for an online
         // license: a subscription renews, and a trial is extended or bought, after
         // the token was issued. Moonbase reads a token whatever its `exp`.
-        let local = self.validator.validate_token_allow_expired(token)?;
+        let local = match self.validator.validate_token_allow_expired(token) {
+            Ok(local) => local,
+            Err(Error::UnverifiableSignature(_)) => return self.swap_unverifiable(token, should_persist),
+            Err(error) => return Err(error),
+        };
         if local.method == ActivationMethod::Offline {
             // Never checked online, so its `exp` is final.
             if local.is_expired() {
@@ -441,24 +461,10 @@ impl Licensing {
             return Ok(freshest);
         }
 
-        match self.client.validate_token_online(token) {
-            Ok(refreshed) => {
-                // Persist so sibling instances see the fresh validated_at. Best-effort:
-                // we already have a valid license to return.
-                if should_persist() {
-                    let _ = self.store.store_local_license(&refreshed);
-                }
-                Ok(refreshed)
-            }
-            Err(Error::ReleaseNotCovered(refusal)) => {
-                // The copy Moonbase sent along still covers the versions it did.
-                if let Some(license) = refusal.license()
-                    && should_persist()
-                {
-                    let _ = self.store.store_local_license(license);
-                }
-                Err(Error::ReleaseNotCovered(refusal))
-            }
+        let result = self.client.validate_token_online(token);
+        self.persist_answer(&result, should_persist);
+        match result {
+            Ok(refreshed) => Ok(refreshed),
             Err(error) if error.is_license_rejection() => Err(error),
             // No answer, so the expiry stands: the grace period rides out an
             // outage, never an expiry. A closed store included, as below.
@@ -469,6 +475,54 @@ impl Licensing {
                 Ok(freshest)
             }
             Err(error) => Err(error),
+        }
+    }
+
+    /// Swap a token no key the app holds verifies for one it can: one request, and
+    /// no throttle or grace period, since nothing in the token can be trusted until
+    /// Moonbase answers, not even that it is offline. The answer is checked like
+    /// any other, and stored as a refreshed license is, under the same locks.
+    fn swap_unverifiable(&self, token: &str, should_persist: impl Fn() -> bool) -> Result<License> {
+        let in_process = self.validate_mutex.lock().unwrap_or_else(PoisonError::into_inner);
+        let cross_process = self.store.lock_for_update()?;
+        // Another instance that swapped this token while this one waited its turn
+        // stored the answer in its place: that copy is validated as any other,
+        // rather than asked about again.
+        if let Some(swapped) = self.swapped_elsewhere(token) {
+            drop(cross_process);
+            drop(in_process);
+            return self.validate_token_online_with(&swapped, should_persist);
+        }
+        let result = self.client.validate_token_online(token);
+        self.persist_answer(&result, should_persist);
+        result
+    }
+
+    /// The stored token another instance swapped `token` for: a different one that
+    /// the app verifies, for the activation `token` names. What `token` names only
+    /// picks the copy out; the copy is verified on its own.
+    fn swapped_elsewhere(&self, token: &str) -> Option<String> {
+        let named = claimed_activation_id(token)?;
+        let stored = self.store.load_local_license().ok().flatten()?;
+        let verified = self.validator.validate_token_allow_expired(&stored.token).ok()?;
+        (stored.token != token && verified.activation_id == named).then_some(stored.token)
+    }
+
+    /// Store what Moonbase answered, so sibling instances see the fresh
+    /// `validated_at`: the refreshed license, or the copy it sent along with
+    /// refusing the app's version, which still covers the versions it did.
+    /// Best-effort: the answer stands whether or not it reached the store. Call
+    /// under the store's lock.
+    fn persist_answer(&self, result: &Result<License>, should_persist: impl Fn() -> bool) {
+        let answer = match result {
+            Ok(refreshed) => Some(refreshed),
+            Err(Error::ReleaseNotCovered(refusal)) => refusal.license(),
+            Err(_) => None,
+        };
+        if let Some(answer) = answer
+            && should_persist()
+        {
+            let _ = self.store.store_local_license(answer);
         }
     }
 

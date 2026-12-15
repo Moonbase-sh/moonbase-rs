@@ -119,7 +119,10 @@ browser. See [`examples/tauri-app/`](examples/tauri-app/).
   checked in-process. The API is contacted at most every few minutes, and a
   configurable grace period keeps an app working through an outage.
 - **Post-quantum ready.** Licenses signed with `ML-DSA-65-ES384` or `ML-DSA-44-ES256`
-  validate alongside RSA ones, against your account's key set.
+  validate alongside RSA ones, against your account's key set. Leave the RSA key out
+  of the set to refuse forged RSA signatures: an RSA-signed license already on a
+  device is swapped with Moonbase for one the app can verify the next time it is
+  online, with nothing for the customer to do.
 - **Cross-SDK device identity.** A SHA-256 of stable native hardware identifiers,
   per the shared fingerprint spec, verified against its conformance vectors and
   against `@moonbase.sh/licensing` on real hardware. No subprocess, no root-only file.

@@ -156,6 +156,7 @@ impl std::error::Error for StorageError {
 /// | --- | --- | --- |
 /// | [`Api`](Self::Api) | No definitive answer | Retry later |
 /// | [`LicenseInvalid`](Self::LicenseInvalid) | Refused for good: bad signature or product, revoked | Lock, offer to activate again |
+/// | [`UnverifiableSignature`](Self::UnverifiableSignature) | On the device: no key the app holds verifies the signature, so it is forged or signed with a key the app was built without | Lock; [`validate_token_online`](crate::Licensing::validate_token_online) asks Moonbase for one the app can verify |
 /// | [`DeviceMismatch`](Self::DeviceMismatch) | Genuine, but bound to another device | Lock, offer to activate again |
 /// | [`ReleaseNotCovered`](Self::ReleaseNotCovered) | Valid, but not for this version of the app | Lock, keep the license, offer the upgrade |
 /// | [`LicenseExpired`](Self::LicenseExpired) | A trial ended, or a subscription lapsed | Lock, offer to buy |
@@ -178,6 +179,24 @@ pub enum Error {
 
     #[error("{0}")]
     LicenseInvalid(String),
+
+    /// No key the app holds verifies the token's signature: none in the key set is
+    /// for its `alg` and `kid`, or the one that is doesn't verify it. Either a
+    /// forgery, or a genuine license signed with a key the app was built without,
+    /// such as an RSA-signed one in an app whose key set leaves the RSA key out.
+    /// The device can't tell the two apart, so nothing in the token is read as
+    /// true. Everything else it can check (its shape, `alg`, audience and issuer)
+    /// passed.
+    ///
+    /// [`Licensing::validate_token_online`](crate::Licensing::validate_token_online),
+    /// and so [`Licensing::load_and_validate`](crate::Licensing::load_and_validate),
+    /// asks Moonbase about such a token once, which checks it against every key the
+    /// account has had and answers with a license signed with a key the app holds.
+    ///
+    /// A [`is_license_invalid`](Self::is_license_invalid) error, and
+    /// [`ErrorType::LicenseInvalid`], as every Moonbase SDK reports it.
+    #[error("{0}")]
+    UnverifiableSignature(String),
 
     /// The token verified, but its `sig` claim is not this device's id and no
     /// historical resolver recognised it.
@@ -278,7 +297,7 @@ impl Error {
         match self {
             Self::Configuration(_) | Self::DuplicateFingerprintParameter(_) => ErrorType::ConfigurationError,
             Self::Api(_) => ErrorType::ApiError,
-            Self::LicenseInvalid(_) => ErrorType::LicenseInvalid,
+            Self::LicenseInvalid(_) | Self::UnverifiableSignature(_) => ErrorType::LicenseInvalid,
             Self::DeviceMismatch(_) => ErrorType::LicenseDeviceMismatch,
             Self::ReleaseNotCovered(_) => ErrorType::ReleaseNotCovered,
             Self::LicenseExpired(_) => ErrorType::LicenseExpired,
@@ -292,10 +311,16 @@ impl Error {
         }
     }
 
-    /// The license itself was refused: invalid, bound to another device, or not
-    /// for this version of the app.
+    /// The license itself was refused: invalid, signed with no key the app holds,
+    /// bound to another device, or not for this version of the app.
     pub fn is_license_invalid(&self) -> bool {
-        matches!(self, Self::LicenseInvalid(_) | Self::DeviceMismatch(_) | Self::ReleaseNotCovered(_))
+        matches!(
+            self,
+            Self::LicenseInvalid(_)
+                | Self::UnverifiableSignature(_)
+                | Self::DeviceMismatch(_)
+                | Self::ReleaseNotCovered(_)
+        )
     }
 
     /// A definitive verdict against the license: invalid, bound elsewhere, not for
