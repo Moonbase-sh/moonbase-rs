@@ -134,6 +134,9 @@ browser. See [`examples/tauri-app/`](examples/tauri-app/).
   plugin locks on an "Upgrade needed" screen and keeps the license.
 - **Update checks.** The license says which release is current; the SDK fetches its
   notes and a download link the license is entitled to.
+- **Activities.** Record what the customer does in the app, such as `enabled_feature`
+  or `exported_mix`, with properties, for Moonbase segments to match on, so a campaign
+  can reach the customers who did something, or never did.
 - **Safe across processes.** Instances sharing a license file take turns on online
   checks, so ten app windows make one request, and a license written by one is never
   read half-written by another.
@@ -142,8 +145,8 @@ browser. See [`examples/tauri-app/`](examples/tauri-app/).
 
 | | |
 | --- | --- |
-| [Core SDK](docs/core-sdk.md) | Activation, validation, the grace period, licenses that cover some versions, revocation, add-ons, errors, offline licenses, updates, custom storage and transports, mapping from moonbase-cpp |
-| [Tauri plugin](docs/tauri.md) | Setup, the activation window and its theming, locking the app, the state model, commands and events, gating, add-ons, licenses that cover some versions, updates, offline activation, diagnostics |
+| [Core SDK](docs/core-sdk.md) | Activation, validation, the grace period, licenses that cover some versions, revocation, add-ons, errors, offline licenses, updates, activities, custom storage and transports, mapping from moonbase-cpp |
+| [Tauri plugin](docs/tauri.md) | Setup, the activation window and its theming, locking the app, the state model, commands and events, gating, add-ons, licenses that cover some versions, updates, activities, offline activation, diagnostics |
 | [Device identity](docs/device-identity.md) | What the device id is made of, failure modes, diagnostics |
 | [Fingerprint spec](https://github.com/Moonbase-sh/moonbase-cpp/blob/main/FINGERPRINT_SPEC.md) | The normative cross-SDK algorithm and stability contract, kept in moonbase-cpp |
 | [Security](docs/security.md) | What the SDK guarantees, what it leaves to you, and how to gate well |

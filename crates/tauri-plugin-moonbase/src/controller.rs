@@ -1338,6 +1338,22 @@ impl<R: Runtime> Moonbase<R> {
         }
     }
 
+    /// Record something the customer did in the app, such as `enabled_feature`, for
+    /// segments in Moonbase to match on: for the customer the stored license or
+    /// trial belongs to, about this product unless the [`moonbase::Activity`] names
+    /// another or none. `Ok(true)` once Moonbase recorded it, `Ok(false)` when it skipped it.
+    ///
+    /// As [`Licensing::record_activity`]: it fails with
+    /// [`moonbase::Error::NoEligibleLicense`] when no license is stored or the stored
+    /// one is a trial started without an account, with a storage error when the
+    /// stored license can't be read, and otherwise with an API error (a 401 for a
+    /// trial that has ended) or a closed store, none of which touches the license.
+    /// Changes nothing in the state. Recording is best-effort: log the failure and
+    /// carry on.
+    pub fn record_activity(&self, activity: impl Into<moonbase::Activity>) -> Result<bool> {
+        Ok(self.0.licensing.record_activity(activity)?)
+    }
+
     // -- Add-ons: sub-products the merchant includes in the product's license. The
     // license in force says which ones this device may unlock; the list says what
     // else the customer can do: try one, buy one, or take a seat of one they own.

@@ -26,6 +26,18 @@ export const refreshAddOns = () => call('refresh_add_ons')
 export const activateSubProduct = (id) => call('activate_sub_product', { id })
 export const requestSubProductTrial = (id) => call('request_sub_product_trial', { id })
 export const buySubProduct = (id) => call('buy_sub_product', { id })
+// Record what the customer did, such as 'enabled_feature', for segments in Moonbase
+// to match on. Resolves true once recorded, false when Moonbase skipped it.
+// When an activity happened, as toISOString() writes it. JSON would send an invalid
+// Date as null, which reads as "now"; toISOString() throws instead.
+const isoTime = (time) => (time == null ? time : new Date(time).toISOString())
+
+export const recordActivity = async (name, properties = null, options = null) =>
+  call('record_activity', {
+    name,
+    properties,
+    options: options && { ...options, occurredAt: isoTime(options.occurredAt) },
+  })
 
 // Whether the state says to unlock an add-on: by its own part of its product ID
 // ("drum-kit") or its whole ID ("my-app.drum-kit").

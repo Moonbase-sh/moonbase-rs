@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::activity::{Activity, ActivityClient};
 use crate::client::{LicenseClient, client_header, held_key_ids};
 use crate::crypto::base64_encode;
 use crate::device_id::{DeviceIdDescription, DeviceIdResolver};
@@ -15,7 +16,7 @@ use crate::url::trim_trailing_slashes;
 use crate::validator::{LicenseValidator, license_expired};
 
 /// The SDK's entry point: activation, validation, offline licenses, revocation,
-/// add-ons and storage, for one product.
+/// add-ons, activities and storage, for one product.
 ///
 /// Every method blocks on I/O, so call them from a worker thread (or
 /// `spawn_blocking`) in a UI or async app. `Licensing` is `Send + Sync`; share it
@@ -640,6 +641,50 @@ impl Licensing {
     /// options and transport.
     pub fn inventory(&self) -> InventoryClient {
         InventoryClient::new(self.options.clone(), self.transport.clone())
+    }
+
+    /// Record something the customer did in the app, such as `enabled_feature`, for
+    /// segments in Moonbase to match on. It is recorded for the customer the stored
+    /// license or trial belongs to, about the product the SDK is configured for
+    /// unless the [`Activity`] names another product or none.
+    ///
+    /// ```no_run
+    /// # fn run(licensing: &moonbase::Licensing) -> moonbase::Result<()> {
+    /// use moonbase::Activity;
+    ///
+    /// licensing.record_activity("opened_app")?;
+    /// licensing.record_activity(Activity::new("enabled_feature").property("feature", "sidechain"))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// `Ok(true)` once Moonbase recorded it, and `Ok(false)` when it skipped it: the
+    /// account has no such product, or it happened more than 7 days ago.
+    ///
+    /// Fails with [`Error::NoEligibleLicense`], without contacting the API, when no
+    /// license is stored, or the stored one is a trial started without an account,
+    /// which has no customer to record it for, and with [`Error::Storage`] when the
+    /// stored license can't be read. Any other failure is an [`Error::Api`] (a 401
+    /// for a trial that has ended) or [`Error::StoreClosed`], as from
+    /// [`ActivityClient::record`], and never a reason to delete the stored license.
+    /// Recording is best-effort: log the failure and carry on.
+    pub fn record_activity(&self, activity: impl Into<Activity>) -> Result<bool> {
+        let Some(license) = self.store.load_local_license()? else {
+            return Err(Error::NoEligibleLicense("There is no stored license to record the activity for".into()));
+        };
+        if !license.issued_to.is_customer() {
+            return Err(Error::NoEligibleLicense(
+                "A trial started without an account has no customer to record the activity for".into(),
+            ));
+        }
+        let result = self.activities().record(&[activity.into()], &license.token)?;
+        Ok(result.recorded > 0)
+    }
+
+    /// A client for recording a batch of activities, sharing this instance's options
+    /// and transport.
+    pub fn activities(&self) -> ActivityClient {
+        ActivityClient::new(self.options.clone(), self.transport.clone())
     }
 
     pub fn store(&self) -> &dyn LicenseStore {
