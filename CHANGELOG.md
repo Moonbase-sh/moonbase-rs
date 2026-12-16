@@ -1,3 +1,10 @@
+# [0.4.0](https://github.com/Moonbase-sh/moonbase-rs/compare/v0.3.0...v0.4.0) (2026-12-16)
+
+
+### Features
+
+* record customer activities for segments to match on ([#9](https://github.com/Moonbase-sh/moonbase-rs/issues/9)) ([d6ceece](https://github.com/Moonbase-sh/moonbase-rs/commit/d6ceece5b1cf5b50214f4b994961740b7b1f1c5e))
+
 # [0.3.0](https://github.com/Moonbase-sh/moonbase-rs/compare/v0.2.0...v0.3.0) (2026-12-08)
 
 
