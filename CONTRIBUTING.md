@@ -34,7 +34,8 @@ Ubuntu, install `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicato
 - `crates/moonbase/tests/` covers the client API and every failure shape it maps, the
   grace period and throttling, revocation and offline licenses, stores and the
   cross-process lock (including a test that runs several processes against one license
-  file), the device id resolvers, and the bundled transport against a local server.
+  file), the device id resolvers, recording activities, and the bundled transport
+  against a local server.
 - `crates/moonbase/tests/fingerprint_vectors.rs`, the vector tests in
   `crates/moonbase/tests/release_access.rs`, and the tests in
   `crates/moonbase/src/signing.rs` run the cross-SDK conformance vectors.

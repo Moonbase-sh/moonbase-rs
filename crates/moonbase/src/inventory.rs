@@ -75,8 +75,6 @@ pub struct DownloadTarget {
     pub filename: String,
 }
 
-const NIL_GUID: &str = "00000000-0000-0000-0000-000000000000";
-
 /// May `license` download the installer for a release?
 ///
 /// Moonbase says so itself ([`ReleaseInfo::downloads_allowed`]), with every rule
@@ -94,7 +92,7 @@ pub fn can_download(license: &License, info: &ReleaseInfo) -> bool {
         return allowed;
     }
     let owns = !license.trial;
-    let has_user = !license.issued_to.id.is_empty() && license.issued_to.id != NIL_GUID;
+    let has_user = license.issued_to.is_customer();
     !(info.downloads_need_ownership && !owns) && !(info.downloads_need_user && !has_user)
 }
 

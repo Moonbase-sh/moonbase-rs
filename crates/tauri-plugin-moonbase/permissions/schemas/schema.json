@@ -487,6 +487,18 @@
           "markdownDescription": "Denies the present command without any pre-configured scope."
         },
         {
+          "description": "Enables the record_activity command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-record-activity",
+          "markdownDescription": "Enables the record_activity command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the record_activity command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-record-activity",
+          "markdownDescription": "Denies the record_activity command without any pre-configured scope."
+        },
+        {
           "description": "Enables the refresh command without any pre-configured scope.",
           "type": "string",
           "const": "allow-refresh",
@@ -619,10 +631,10 @@
           "markdownDescription": "Denies the upgrade_license command without any pre-configured scope."
         },
         {
-          "description": "Everything an activation UI needs: reading the license state, browser and offline\nactivation, refreshing, deactivating and forgetting the license, upgrading a\nlicense that doesn't cover this version, listing, trying, buying and activating\nadd-ons, device diagnostics, update checks and downloads, and presenting the\nbuilt-in activation window.\n\n#### This default permission set includes:\n\n- `allow-state`\n- `allow-activate`\n- `allow-cancel-activation`\n- `allow-refresh`\n- `allow-deactivate`\n- `allow-forget`\n- `allow-device-token`\n- `allow-activate-offline`\n- `allow-dismiss-error`\n- `allow-device`\n- `allow-check-update`\n- `allow-update-download-url`\n- `allow-present`\n- `allow-close-ui`\n- `allow-ui-ready`\n- `allow-ui-resize`\n- `allow-save-machine-file`\n- `allow-download-update`\n- `allow-reveal-update`\n- `allow-skip-update`\n- `allow-open-link`\n- `allow-load-add-ons`\n- `allow-refresh-add-ons`\n- `allow-activate-sub-product`\n- `allow-request-sub-product-trial`\n- `allow-buy-sub-product`\n- `allow-upgrade-license`",
+          "description": "Everything an activation UI needs: reading the license state, browser and offline\nactivation, refreshing, deactivating and forgetting the license, upgrading a\nlicense that doesn't cover this version, listing, trying, buying and activating\nadd-ons, device diagnostics, update checks and downloads, presenting the built-in\nactivation window, and recording the customer's activities for segments in\nMoonbase.\n\n#### This default permission set includes:\n\n- `allow-state`\n- `allow-activate`\n- `allow-cancel-activation`\n- `allow-refresh`\n- `allow-deactivate`\n- `allow-forget`\n- `allow-device-token`\n- `allow-activate-offline`\n- `allow-dismiss-error`\n- `allow-device`\n- `allow-check-update`\n- `allow-update-download-url`\n- `allow-present`\n- `allow-close-ui`\n- `allow-ui-ready`\n- `allow-ui-resize`\n- `allow-save-machine-file`\n- `allow-download-update`\n- `allow-reveal-update`\n- `allow-skip-update`\n- `allow-open-link`\n- `allow-load-add-ons`\n- `allow-refresh-add-ons`\n- `allow-activate-sub-product`\n- `allow-request-sub-product-trial`\n- `allow-buy-sub-product`\n- `allow-upgrade-license`\n- `allow-record-activity`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Everything an activation UI needs: reading the license state, browser and offline\nactivation, refreshing, deactivating and forgetting the license, upgrading a\nlicense that doesn't cover this version, listing, trying, buying and activating\nadd-ons, device diagnostics, update checks and downloads, and presenting the\nbuilt-in activation window.\n\n#### This default permission set includes:\n\n- `allow-state`\n- `allow-activate`\n- `allow-cancel-activation`\n- `allow-refresh`\n- `allow-deactivate`\n- `allow-forget`\n- `allow-device-token`\n- `allow-activate-offline`\n- `allow-dismiss-error`\n- `allow-device`\n- `allow-check-update`\n- `allow-update-download-url`\n- `allow-present`\n- `allow-close-ui`\n- `allow-ui-ready`\n- `allow-ui-resize`\n- `allow-save-machine-file`\n- `allow-download-update`\n- `allow-reveal-update`\n- `allow-skip-update`\n- `allow-open-link`\n- `allow-load-add-ons`\n- `allow-refresh-add-ons`\n- `allow-activate-sub-product`\n- `allow-request-sub-product-trial`\n- `allow-buy-sub-product`\n- `allow-upgrade-license`"
+          "markdownDescription": "Everything an activation UI needs: reading the license state, browser and offline\nactivation, refreshing, deactivating and forgetting the license, upgrading a\nlicense that doesn't cover this version, listing, trying, buying and activating\nadd-ons, device diagnostics, update checks and downloads, presenting the built-in\nactivation window, and recording the customer's activities for segments in\nMoonbase.\n\n#### This default permission set includes:\n\n- `allow-state`\n- `allow-activate`\n- `allow-cancel-activation`\n- `allow-refresh`\n- `allow-deactivate`\n- `allow-forget`\n- `allow-device-token`\n- `allow-activate-offline`\n- `allow-dismiss-error`\n- `allow-device`\n- `allow-check-update`\n- `allow-update-download-url`\n- `allow-present`\n- `allow-close-ui`\n- `allow-ui-ready`\n- `allow-ui-resize`\n- `allow-save-machine-file`\n- `allow-download-update`\n- `allow-reveal-update`\n- `allow-skip-update`\n- `allow-open-link`\n- `allow-load-add-ons`\n- `allow-refresh-add-ons`\n- `allow-activate-sub-product`\n- `allow-request-sub-product-trial`\n- `allow-buy-sub-product`\n- `allow-upgrade-license`\n- `allow-record-activity`"
         },
         {
           "description": "Read the license state and device diagnostics, without changing anything.\n#### This permission set includes:\n\n- `allow-state`\n- `allow-device`\n- `allow-check-update`\n- `allow-present`",

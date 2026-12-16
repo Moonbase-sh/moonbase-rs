@@ -123,6 +123,17 @@ pub struct User {
     pub properties: Value,
 }
 
+/// The id a trial started without an account is issued to.
+const NIL_GUID: &str = "00000000-0000-0000-0000-000000000000";
+
+impl User {
+    /// Whether this is one of the account's customers: a trial started without an
+    /// account is issued to the nil GUID, and belongs to nobody.
+    pub(crate) fn is_customer(&self) -> bool {
+        !self.id.is_empty() && self.id != NIL_GUID
+    }
+}
+
 /// A validated license.
 ///
 /// Every field is derived from the signed token. Branch on what the validator

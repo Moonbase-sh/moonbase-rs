@@ -389,6 +389,19 @@ pub(crate) fn error_for_inventory_problem(response: &HttpResponse) -> Error {
     api_error(response, problem)
 }
 
+/// Recording an activity never judges the license. So every failure but a closed
+/// store is an [`ApiError`] carrying the status, the problem's title and its detail:
+/// a 400 for an activity that breaks the rules, 401 for a token Moonbase can't use,
+/// and 429 once the account has reached its daily limit. None is a reason to touch
+/// the stored license.
+pub(crate) fn error_for_activity_problem(response: &HttpResponse) -> Error {
+    let problem = parse_problem(&response.body);
+    if let Some(closed) = store_closed(&problem) {
+        return closed;
+    }
+    api_error(response, problem)
+}
+
 /// The add-on endpoints answer about two things: the license the request carried,
 /// and the add-on it asked for. Only an `errorType` about the license makes a 400 a
 /// verdict on it, since an app may lock on that. Every other refusal is about the

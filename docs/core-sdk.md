@@ -3,8 +3,8 @@
 The library at [`crates/moonbase/`](../crates/moonbase/). It covers activation
 requests, polling for fulfilled activations, local RSA and post-quantum JWT
 validation, the cross-SDK device fingerprint, offline activation, revocation, add-ons,
-licenses that cover only some versions, update checks and overridable license storage.
-No UI and no framework.
+licenses that cover only some versions, update checks, recording the customer's
+activities and overridable license storage. No UI and no framework.
 
 Building a Tauri app? The [plugin](tauri.md) wraps this same core in an activation
 controller your frontend drives.
@@ -385,7 +385,7 @@ trying again can help:
 | `LicenseExpired` | A trial ended, or a subscription lapsed | Lock, offer to buy |
 | `StoreClosed` | The merchant closed their account; no verdict on the license | Treat it like being offline |
 | `ActivationRequestEnded` | A browser activation can never complete | Start a new request |
-| `NoEligibleLicense` | No seat of an add-on to give; no verdict on the license | Offer to buy the add-on or free a seat |
+| `NoEligibleLicense` | No seat of an add-on to give, or no customer to record an activity for; no verdict on the license | Offer to buy the add-on or free a seat; skip the activity |
 | `InsufficientDeviceIdentity` | This machine has no readable hardware identity | See [device identity](device-identity.md) |
 | `Configuration` | Bad options, an unparseable key, an empty device id | Fix the setup |
 | `Storage` | Reading or writing the stored license, or its lock, failed; `io_error()` (and `source()`) is the I/O failure behind it. No verdict on the license | Check the path and its permissions |
@@ -413,6 +413,8 @@ How each call maps what the API returns:
 | | 404 | `Api` |
 | inventory calls | 403 with `errorType: ReleaseNotCovered` | `ReleaseNotCovered` with the upgrade link: the customer's licenses don't cover the release |
 | | any other failure but a closed store | `Api` with the status |
+| `record_activity` | no stored license, or a trial started without an account | `NoEligibleLicense`, without a request |
+| `record_activity`, `activities().record` | 400 (an activity breaks the rules), 401, 429 (the daily limit) | `Api` with the status and the server's detail |
 | any | 410 with `errorType: StoreClosed` | `StoreClosed`, read before the status |
 | any | 429, 5xx, a transport failure | `Api` |
 
@@ -498,6 +500,62 @@ For a customer whose licenses cover only some versions, `get_release` says wheth
 cover this one (`release_covered`, with `release_access` and `upgrade_url`),
 `can_download` takes that into account, and `get_download_url` fails with
 `ReleaseNotCovered` for a release they don't cover.
+
+## Recording activities
+
+Record what the customer does in the app, such as turning on a feature or exporting a
+project. Segments in Moonbase can match on these activities, their product and their
+properties, so a campaign or automation can reach the customers who did something, or
+never did.
+
+```rust
+use moonbase::Activity;
+
+licensing.record_activity(Activity::new("enabled_feature").property("feature", "sidechain"))?;
+licensing.record_activity("opened_app")?;
+```
+
+`record_activity` records it for the customer the stored license or trial belongs to,
+about the product the SDK is configured for. Name another product with `.product(id)`,
+or none with `.without_product()`. `.occurred_at(time)` says when it happened (at most 7
+days ago; a few minutes ahead counts as now), defaulting to when Moonbase receives it,
+and `.id(id)` gives it an id of your own, which Moonbase records once however often it
+is sent, so a retry is safe. It returns `Ok(true)` once recorded, and `Ok(false)` when
+Moonbase skipped it because the account has no such product or it happened more than 7
+days ago.
+
+It fails with `NoEligibleLicense`, without contacting the API, when no license is
+stored, or the stored one is a trial started without an account, which has no customer
+to record it for, and with `Storage` when the stored license can't be read. Any other
+failure is an `Api` error carrying the status (a 401 for a trial that has ended, whose
+token Moonbase no longer accepts), or `StoreClosed`, and never a reason to delete the
+stored license. Recording is best-effort: log the failure and carry on. It blocks, like
+every call here.
+
+A name is 1 to 64 letters, digits, spaces and `_ . : -`, starting with a letter or
+digit, and case-sensitive. An activity takes at most 25 properties, each keyed by 1 to
+64 letters, digits and `_ . : -`, with no spaces and starting with a letter, digit or
+`_`, and a string (at most 500 characters), integer, float or `bool` value, given with
+`.property(key, value)`. Empty
+strings, and floats that aren't finite, are left out. Moonbase refuses an activity that
+breaks these rules with an `Api` error of status 400 whose `detail()` names the
+problem, and refuses any request with a 429 once the account has reached its daily
+limit of activities.
+
+To send several at once, such as those the app kept while it was offline, use
+`activities().record` with the license token. It takes 1 to 25, and one that breaks the
+rules above fails the request and records nothing. An activity Moonbase skips is listed
+with its position and why, and the rest are recorded:
+
+```rust
+// Kept while offline: Activity::new("exported_mix").occurred_at(exported_at).id(export_id)
+if let Some(license) = licensing.store().load_local_license()? {
+    let result = licensing.activities().record(&queued, &license.token)?;
+    for skipped in &result.skipped {
+        // queued[skipped.index] was not recorded, because of skipped.reason
+    }
+}
+```
 
 ## Custom storage, resolvers and transports
 

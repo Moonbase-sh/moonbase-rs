@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use moonbase::{
-    ActivationMethod, FileLicenseStore, HttpRequest, HttpResponse, HttpTransport, LicenseStore, Licensing,
+    ActivationMethod, Activity, FileLicenseStore, HttpRequest, HttpResponse, HttpTransport, LicenseStore, Licensing,
     LicensingOptions, StaticDeviceIdResolver,
 };
 use ring::rand::SystemRandom;
@@ -913,4 +913,73 @@ fn add_ons_are_activated_from_a_full_license_only() {
     let state = app.moonbase().state();
     assert_eq!(state.add_ons.action_error.as_deref(), Some("Add-ons are activated from a full license, not a trial."));
     assert!(moonbase.sent().is_empty());
+}
+
+const RECORDED: &str = r#"{"recorded":1,"skipped":[]}"#;
+
+#[test]
+fn an_activity_is_recorded_for_the_stored_licenses_customer_without_changing_the_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let license = token(&claims());
+    store(dir.path(), &license);
+    let moonbase = ScriptedMoonbase::new([HttpResponse::new(200, RECORDED)]);
+    let app = app(dir.path(), moonbase.clone());
+    assert_eq!(settled(&app).status, Status::Licensed);
+
+    let activity = Activity::new("enabled_feature").property("feature", "sidechain");
+    assert!(app.moonbase().record_activity(activity).unwrap());
+
+    let requests = moonbase.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].url, "https://demo.moonbase.sh/api/customer/activities");
+    assert_eq!(requests[0].headers["Authorization"], format!("LicenseToken {license}"));
+    assert!(requests[0].headers["x-mb-client"].starts_with("tauri-plugin-moonbase/"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&requests[0].body).unwrap(),
+        json!({"activities": [{"name": "enabled_feature", "productId": "demo-app", "properties": {"feature": "sidechain"}}]})
+    );
+    let state = app.moonbase().state();
+    assert_eq!(state.status, Status::Licensed);
+    assert!(state.error.is_none());
+}
+
+#[test]
+fn an_activity_needs_a_customer_to_record_it_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let moonbase = ScriptedMoonbase::new([]);
+    let app = app(dir.path(), moonbase.clone());
+    settled(&app);
+
+    let error = app.moonbase().record_activity("enabled_feature").unwrap_err();
+
+    assert!(
+        matches!(error, tauri_plugin_moonbase::Error::Moonbase(moonbase::Error::NoEligibleLicense(_))),
+        "{error:?}"
+    );
+    assert_eq!(serde_json::to_value(&error).unwrap()["kind"], "noEligibleLicense");
+    assert!(moonbase.sent().is_empty());
+}
+
+#[test]
+fn an_ended_trials_activity_is_refused_and_the_trial_stays_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    store(dir.path(), &token(&with(with(claims(), "trial", json!(true)), "exp", json!(now() - 60))));
+    let moonbase = ScriptedMoonbase::new([]);
+    let app = app(dir.path(), moonbase.clone());
+    // Moonbase couldn't be asked, so the trial stands as ended, and stays on disk.
+    assert_eq!(settled(&app).status, Status::TrialExpired);
+    // Moonbase refuses the token of a trial that has ended.
+    moonbase.responses.lock().unwrap().push_back(HttpResponse::new(401, ""));
+
+    let error = app.moonbase().record_activity("opened_app").unwrap_err();
+
+    assert!(
+        matches!(&error, tauri_plugin_moonbase::Error::Moonbase(moonbase::Error::Api(api)) if api.status_code() == 401),
+        "{error:?}"
+    );
+    assert_eq!(serde_json::to_value(&error).unwrap()["kind"], "apiError");
+    let state = app.moonbase().state();
+    assert_eq!(state.status, Status::TrialExpired);
+    assert!(state.error.is_none());
+    assert!(dir.path().join("license.mb").exists());
 }

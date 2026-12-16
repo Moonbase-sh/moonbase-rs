@@ -26,6 +26,7 @@ const COMMANDS: &[&str] = &[
     "request_sub_product_trial",
     "buy_sub_product",
     "upgrade_license",
+    "record_activity",
 ];
 
 fn main() {

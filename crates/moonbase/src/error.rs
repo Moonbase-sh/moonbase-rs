@@ -32,7 +32,8 @@ pub enum ErrorType {
     ActivationRequestEnded,
     /// The store the product is sold through has closed its Moonbase account.
     StoreClosed,
-    /// The customer has no license of an add-on with a seat free for this device.
+    /// The customer has no license of an add-on with a seat free for this device,
+    /// or there is no customer to record an activity for.
     NoEligibleLicense,
     /// The license is valid but doesn't cover this version of the app.
     ReleaseNotCovered,
@@ -47,6 +48,11 @@ pub enum ErrorType {
 /// (429), failing (5xx), or something other than the API answered, such as a
 /// captive portal. Worth retrying later, which is why online validation falls back
 /// on the offline grace period when it gets one.
+///
+/// The inventory and activity calls, which never judge the license, also report
+/// every refusal as one, with its status: a release with no installer for the
+/// platform is a 404, and an activity that breaks Moonbase's rules a 400 whose
+/// [`detail`](Self::detail) names the problem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiError {
     pub(crate) status_code: u16,
@@ -161,7 +167,7 @@ impl std::error::Error for StorageError {
 /// | [`LicenseExpired`](Self::LicenseExpired) | A trial ended, or a subscription lapsed | Lock, offer to buy |
 /// | [`StoreClosed`](Self::StoreClosed) | The merchant closed their account; no verdict on the license | Treat it like being offline |
 /// | [`ActivationRequestEnded`](Self::ActivationRequestEnded) | A browser activation can never complete | Start a new request |
-/// | [`NoEligibleLicense`](Self::NoEligibleLicense) | No seat of an add-on to give; no verdict on the license | Offer to buy the add-on, or free a seat |
+/// | [`NoEligibleLicense`](Self::NoEligibleLicense) | No seat of an add-on to give, or no customer to record an activity for; no verdict on the license | Offer to buy the add-on, or free a seat; skip the activity |
 /// | [`LicenseNotRevocable`](Self::LicenseNotRevocable) | Only the seller can revoke this activation; no verdict on the license | Keep the license, hide "Deactivate" |
 /// | [`Configuration`](Self::Configuration) | Bad options, or an empty device id | Fix the setup |
 ///
@@ -246,6 +252,11 @@ pub enum Error {
     /// they don't own it, or every seat of it is taken on other devices. Offer to
     /// buy it, or to free a seat in their account. Not a verdict on the license,
     /// which is as good as it was.
+    ///
+    /// [`Licensing::record_activity`](crate::Licensing::record_activity) fails with
+    /// it too, without contacting the API, when there is no customer to record the
+    /// activity for: no license is stored, or the stored one is a trial started
+    /// without an account.
     #[error("{0}")]
     NoEligibleLicense(String),
 

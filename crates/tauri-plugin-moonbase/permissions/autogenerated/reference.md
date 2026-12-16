@@ -3,8 +3,9 @@
 Everything an activation UI needs: reading the license state, browser and offline
 activation, refreshing, deactivating and forgetting the license, upgrading a
 license that doesn't cover this version, listing, trying, buying and activating
-add-ons, device diagnostics, update checks and downloads, and presenting the
-built-in activation window.
+add-ons, device diagnostics, update checks and downloads, presenting the built-in
+activation window, and recording the customer's activities for segments in
+Moonbase.
 
 #### This default permission set includes the following:
 
@@ -35,6 +36,7 @@ built-in activation window.
 - `allow-request-sub-product-trial`
 - `allow-buy-sub-product`
 - `allow-upgrade-license`
+- `allow-record-activity`
 
 ## Permission Table
 
@@ -457,6 +459,32 @@ Enables the present command without any pre-configured scope.
 <td>
 
 Denies the present command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`moonbase:allow-record-activity`
+
+</td>
+<td>
+
+Enables the record_activity command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`moonbase:deny-record-activity`
+
+</td>
+<td>
+
+Denies the record_activity command without any pre-configured scope.
 
 </td>
 </tr>

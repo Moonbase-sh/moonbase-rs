@@ -283,6 +283,7 @@ impl Builder {
                 commands::request_sub_product_trial,
                 commands::buy_sub_product,
                 commands::upgrade_license,
+                commands::record_activity,
             ])
             .register_uri_scheme_protocol(ui::SCHEME, |context, request| ui::serve(context.app_handle(), &request))
             .setup(move |app, _api| {

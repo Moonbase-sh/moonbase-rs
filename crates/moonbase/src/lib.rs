@@ -3,9 +3,9 @@
 //! License activation for desktop apps and audio plugins, against
 //! [Moonbase](https://moonbase.sh): browser and offline activation, local RSA and
 //! post-quantum validation with an offline grace period, revocation, add-ons,
-//! licenses that cover only some versions, pluggable storage and HTTP, and the
-//! cross-SDK device fingerprint, so a license activated by any Moonbase SDK
-//! validates here too.
+//! licenses that cover only some versions, recording what the customer does for
+//! segments to match on, pluggable storage and HTTP, and the cross-SDK device
+//! fingerprint, so a license activated by any Moonbase SDK validates here too.
 //!
 //! The Rust port of [moonbase-cpp](https://github.com/Moonbase-sh/moonbase-cpp).
 //!
@@ -52,6 +52,7 @@
 
 #![warn(missing_debug_implementations)]
 
+mod activity;
 mod client;
 mod crypto;
 mod device_id;
@@ -73,6 +74,9 @@ mod url;
 mod validator;
 pub mod version;
 
+pub use crate::activity::{
+    Activity, ActivityClient, ActivitySkipReason, ActivityValue, RecordedActivities, SkippedActivity,
+};
 pub use crate::client::{LicenseClient, VERSION};
 pub use crate::device_id::{DeviceIdDescription, DeviceIdResolver, MigratingDeviceIdResolver, StaticDeviceIdResolver};
 pub use crate::error::{ApiError, Error, ErrorType, Result, StorageError};

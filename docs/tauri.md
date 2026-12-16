@@ -47,7 +47,8 @@ See [the key set](core-sdk.md#the-key-set).
 { "permissions": ["core:default", "opener:default", "moonbase:default"] }
 ```
 
-`moonbase:default` grants every command an activation UI needs. `moonbase:read-only`
+`moonbase:default` grants every command an activation UI needs, and
+[`record_activity`](#recording-activities). `moonbase:read-only`
 grants only `state`, `device`, `check_update` and `present`, for windows that should
 show the license, and open the activation window, but not change it. Every permission
 is listed in the
@@ -246,6 +247,7 @@ render(await moonbase.state())
 | `activateSubProduct(id)` | `activate_sub_product` | Take a seat of an add-on the customer owns, here |
 | `requestSubProductTrial(id)` | `request_sub_product_trial` | Start an add-on's trial here |
 | `buySubProduct(id)` | `buy_sub_product` | Open an add-on's buy link; the add-ons refresh when the app comes back to the front |
+| `recordActivity(name, properties, options)` | `record_activity` | [Record what the customer did](#recording-activities), for segments in Moonbase; resolves `true` once recorded, `false` when Moonbase skipped it |
 | `hasSubProduct(state, id)` | | Whether `state` says to unlock an add-on, by its own id or its whole id |
 | `onStateChanged(fn)` | event `moonbase://state-changed` | Called with every new `LicenseState` |
 
@@ -442,6 +444,43 @@ if (state.update) {
 
 From Rust, `check_update()` and `update_download_url()` do the same, and
 `download_update()` is the screen's Download button.
+
+## Recording activities
+
+Record what the customer does in the app, such as turning on a feature or exporting a
+project. Segments in Moonbase can match on these activities, their product and their
+properties, so a campaign or automation can reach the customers who did something, or
+never did. An activity is recorded for the customer the stored license or trial belongs
+to, about the product the plugin is configured for:
+
+```js
+await moonbase.recordActivity('enabled_feature', { feature: 'sidechain' })
+await moonbase.recordActivity('opened_preset', null, { productId: 'expansion', occurredAt: openedAt, id: presetEventId })
+```
+
+The third argument names another product (`productId`), or none (`null`), when it
+happened (`occurredAt`, a `Date` at most 7 days ago, defaulting to when Moonbase
+receives it), and an `id` of your own, which Moonbase records once however often it is
+sent. `recordActivity` resolves `true` once recorded, and `false` when Moonbase skipped
+it because the account has no such product or it happened more than 7 days ago. The
+names, properties and their limits are as in the [core SDK](core-sdk.md#recording-activities);
+`null` and `undefined` property values are left out.
+
+It rejects with `noEligibleLicense` when no license is stored, or the stored one is a
+trial started without an account, which has no customer to record it for, and with
+`storageError` when the stored license can't be read. Any other failure is `apiError`
+(a 400 for an activity that breaks the rules, its `message` naming the problem, or a 401
+for a trial that has ended, whose token Moonbase no longer accepts) or `storeClosed`.
+None of them touches the license or the state, and recording is best-effort, so catch
+and carry on.
+
+From Rust, `record_activity` does the same, blocking like every controller method:
+
+```rust
+use tauri_plugin_moonbase::{MoonbaseExt, moonbase::Activity};
+
+app.moonbase().record_activity(Activity::new("exported_mix").property("format", "wav"))?;
+```
 
 ## What runs in the background
 

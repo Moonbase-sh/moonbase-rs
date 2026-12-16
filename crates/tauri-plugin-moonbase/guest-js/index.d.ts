@@ -187,6 +187,24 @@ export interface UpdateInfo {
   upgradeUrl: string | null
 }
 
+/**
+ * The value of an activity's property. Moonbase keeps it as text (`wav`, `3`, `true`); `null`, `undefined` and empty
+ * text are left out.
+ */
+export type ActivityPropertyValue = string | number | boolean | null | undefined
+
+export interface RecordActivityOptions {
+  /** The product it is about. Defaults to the product the plugin is configured for; `null` records it without one. */
+  productId?: string | null
+  /**
+   * When it happened, at most 7 days ago: a `Date`, or a string `new Date()` reads. Defaults to when Moonbase receives
+   * it.
+   */
+  occurredAt?: Date | string
+  /** Your own id for it, at most 200 characters. Moonbase records an id once, so sending it again is safe. */
+  id?: string
+}
+
 export declare function state(): Promise<LicenseState>
 /** Start a browser activation; resolves once the request exists, then polls in the background. */
 export declare function activate(options?: { offline?: boolean }): Promise<LicenseState>
@@ -223,4 +241,19 @@ export declare function activateSubProduct(id: string): Promise<LicenseState>
 export declare function requestSubProductTrial(id: string): Promise<LicenseState>
 /** Open an add-on's buy link; the add-ons refresh when the app comes back to the front. */
 export declare function buySubProduct(id: string): Promise<void>
+/**
+ * Record what the customer did, such as `enabled_feature`, for segments in Moonbase to match on, for the customer the
+ * stored license or trial belongs to. The name is 1 to 64 letters, digits, spaces and `_ . : -`, starting with a letter
+ * or digit; at most 25 properties, keyed by 1 to 64 letters, digits and `_ . : -` starting with a letter, digit or
+ * `_`, with text at most 500 characters. Resolves true once recorded, and false when Moonbase skipped it (no such
+ * product, or more than 7 days ago). Rejects with `noEligibleLicense` when no license is stored or it is a trial started
+ * without an account, `storageError` when the stored license can't be read, and otherwise with `apiError` (a 401 for a
+ * trial that has ended) or `storeClosed`, none of which touches the license. Rejects with a `RangeError`, sending
+ * nothing, when `occurredAt` isn't a valid time. Best-effort: catch and carry on.
+ */
+export declare function recordActivity(
+  name: string,
+  properties?: Record<string, ActivityPropertyValue> | null,
+  options?: RecordActivityOptions | null,
+): Promise<boolean>
 export declare function onStateChanged(handler: (state: LicenseState) => void): Promise<UnlistenFn>

@@ -202,6 +202,19 @@ pub(crate) fn format_iso8601_utc(time: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", of_day / 3_600, (of_day % 3_600) / 60, of_day % 60)
 }
 
+/// Format as `YYYY-MM-DDTHH:MM:SS.mmmZ`, as JavaScript's `Date.toISOString` writes
+/// a time, truncated to the millisecond.
+pub(crate) fn format_iso8601_utc_millis(time: SystemTime) -> String {
+    let millis = match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => after.subsec_millis(),
+        // The seconds are floored before the epoch, so the fraction counts up from
+        // that second.
+        Err(before) => (1_000 - before.duration().subsec_millis()) % 1_000,
+    };
+    let seconds = format_iso8601_utc(time);
+    format!("{}.{millis:03}Z", seconds.trim_end_matches('Z'))
+}
+
 /// Serde adapters for a [`SystemTime`] as the license file writes one:
 /// `YYYY-MM-DDTHH:MM:SSZ`, in UTC. For types of your own that carry a license's
 /// times, as `#[serde(with = "moonbase::serde_iso8601")]`, or
@@ -259,6 +272,15 @@ mod tests {
             assert_eq!(format_iso8601_utc(parsed), text);
         }
         assert_eq!(to_epoch_seconds(parse_iso8601_utc("2000-02-29T12:34:56Z").unwrap()), 951_827_696);
+    }
+
+    #[test]
+    fn formats_milliseconds_as_javascript_does() {
+        let time = parse_iso8601_utc("2026-11-08T10:00:00Z").unwrap();
+        assert_eq!(format_iso8601_utc_millis(time), "2026-11-08T10:00:00.000Z");
+        assert_eq!(format_iso8601_utc_millis(time + Duration::from_micros(250_999)), "2026-11-08T10:00:00.250Z");
+        assert_eq!(format_iso8601_utc_millis(UNIX_EPOCH - Duration::from_millis(300)), "1969-12-31T23:59:59.700Z");
+        assert_eq!(format_iso8601_utc_millis(UNIX_EPOCH - Duration::from_secs(1)), "1969-12-31T23:59:59.000Z");
     }
 
     #[test]

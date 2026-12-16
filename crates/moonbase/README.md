@@ -3,8 +3,9 @@
 License activation for desktop apps against [Moonbase](https://moonbase.sh): browser
 and offline activation, local RSA and post-quantum license validation with an
 offline grace period, revocation, trials, add-ons, licenses that cover only some versions, update checks,
-pluggable storage and HTTP, and the cross-SDK device fingerprint, so a license
-activated through any Moonbase SDK validates here too.
+recording the customer's activities for segments, pluggable storage and HTTP, and the
+cross-SDK device fingerprint, so a license activated through any Moonbase SDK validates
+here too.
 
 The Rust port of [moonbase-cpp](https://github.com/Moonbase-sh/moonbase-cpp).
 

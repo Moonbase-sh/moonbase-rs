@@ -20,6 +20,12 @@ if ('__TAURI__' in window) {
       return state.activeSubProducts.indexOf(own) !== -1
     }
 
+    // When an activity happened, as toISOString() writes it. JSON would send an
+    // invalid Date as null, which reads as "now"; toISOString() throws instead.
+    function isoTime(time) {
+      return time == null ? time : new Date(time).toISOString()
+    }
+
     return {
       STATE_CHANGED: STATE_CHANGED,
       state: function () { return invoke('state') },
@@ -42,6 +48,12 @@ if ('__TAURI__' in window) {
       activateSubProduct: function (id) { return invoke('activate_sub_product', { id: id }) },
       requestSubProductTrial: function (id) { return invoke('request_sub_product_trial', { id: id }) },
       buySubProduct: function (id) { return invoke('buy_sub_product', { id: id }) },
+      recordActivity: function (name, properties, options) {
+        return new Promise(function (resolve) {
+          var sent = options ? Object.assign({}, options, { occurredAt: isoTime(options.occurredAt) }) : null
+          resolve(invoke('record_activity', { name: name, properties: properties || null, options: sent }))
+        })
+      },
       onStateChanged: function (handler) {
         return window.__TAURI__.event.listen(STATE_CHANGED, function (event) { handler(event.payload) })
       },
