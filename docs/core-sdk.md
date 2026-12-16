@@ -28,7 +28,7 @@ cargo run -p moonbase --example device_id    # this machine's device id, as JSON
 
 ```toml
 [dependencies]
-moonbase = "0.4"
+moonbase = "0.5"
 ```
 
 | Feature | Default | Purpose |

@@ -1,3 +1,10 @@
+# [0.5.0](https://github.com/Moonbase-sh/moonbase-rs/compare/v0.4.0...v0.5.0) (2026-12-16)
+
+
+### Features
+
+* swap a stored license the app can't verify for one it can ([#10](https://github.com/Moonbase-sh/moonbase-rs/issues/10)) ([da38f6f](https://github.com/Moonbase-sh/moonbase-rs/commit/da38f6fb16a8a4e83012c0f900b8abb1b7a30541))
+
 # [0.4.0](https://github.com/Moonbase-sh/moonbase-rs/compare/v0.3.0...v0.4.0) (2026-12-16)
 
 

@@ -21,7 +21,7 @@ state event and commands.
 ```toml
 # src-tauri/Cargo.toml
 [dependencies]
-tauri-plugin-moonbase = "0.4"
+tauri-plugin-moonbase = "0.5"
 tauri-plugin-opener = "2"
 ```
 
