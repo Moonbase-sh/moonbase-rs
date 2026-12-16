@@ -407,8 +407,14 @@ fn check_stored_license(
             log::warn!("moonbase: could not identify this device, so the stored license could not be checked");
             return outcome;
         }
+        Err(SdkError::UnverifiableSignature(_)) => {
+            // Stored only while the file still holds the license it replaces.
+            let still_stored = || still_current() && stores_token(licensing.store(), &stored.token);
+            return swap_stored_license(licensing, &stored.token, still_stored);
+        }
         Err(error) => {
-            // Tampered, or bound to another device: locked, but left on disk.
+            // Malformed, for another product, or bound to another device: locked,
+            // but left on disk.
             log::warn!("moonbase: stored license rejected: {error}");
             outcome.reason = Some(LockReason::Invalid);
             return outcome;
@@ -463,6 +469,53 @@ fn check_stored_license(
         Err(error) => {
             // Unreachable past the grace period.
             log::warn!("moonbase: re-validating the stored license failed: {error}");
+            outcome.reason = Some(LockReason::Unverified);
+        }
+    }
+    outcome
+}
+
+/// Whether the store still holds this very token.
+fn stores_token(store: &dyn LicenseStore, token: &str) -> bool {
+    store.load_local_license().ok().flatten().is_some_and(|stored| stored.token == token)
+}
+
+/// Swap a stored license no key this app holds verifies (an RSA-signed one in an
+/// app whose key set leaves the RSA key out, say, or one Moonbase Hub saved) for
+/// one it can: Moonbase checks it against every key the account has had, and the
+/// SDK stores its answer while `should_persist` holds. Nothing in the stored copy
+/// is trusted, so without an answer it locks as unverified, left on disk for the
+/// next launch to ask again.
+fn swap_stored_license(licensing: &Licensing, token: &str, should_persist: impl Fn() -> bool) -> StartupOutcome {
+    log::info!(
+        "moonbase: the stored license is signed with a key this app doesn't hold; asking Moonbase for one it can check"
+    );
+    let mut outcome = StartupOutcome::default();
+    match licensing.validate_token_online_with(token, should_persist) {
+        Ok(license) => outcome.license = Some(license),
+        Err(SdkError::ReleaseNotCovered(refusal)) => match refusal.license() {
+            // Good, but not for this version: locked, and kept on disk (the SDK
+            // already stored the copy Moonbase sent).
+            Some(license) => {
+                log::info!("moonbase: the stored license doesn't cover this version: {refusal}");
+                outcome.not_covered = Some(NotCoveredLicense::from_refusal(&refusal, license));
+            }
+            // Without a copy it can verify, there is no license to show.
+            None => {
+                log::warn!("moonbase: Moonbase refused the stored license for this version: {refusal}");
+                outcome.reason = Some(LockReason::Invalid);
+            }
+        },
+        // Not a trial shown as ended: only Moonbase's answer could say it was one.
+        Err(SdkError::LicenseExpired(_)) => outcome.reason = Some(LockReason::Expired),
+        // Refused, revoked, bound to another device, or answered with a license
+        // this app still can't verify. Locked, but left on disk.
+        Err(error) if error.is_license_invalid() => {
+            log::warn!("moonbase: Moonbase refused the stored license: {error}");
+            outcome.reason = Some(LockReason::Invalid);
+        }
+        Err(error) => {
+            log::warn!("moonbase: couldn't ask Moonbase about the stored license: {error}");
             outcome.reason = Some(LockReason::Unverified);
         }
     }
@@ -1787,6 +1840,24 @@ impl<R: Runtime> Moonbase<R> {
                 Some(license) => (license.clone(), Some(NotCoveredLicense::from_refusal(&refusal, license))),
                 None => return,
             },
+            // Signed with a key this app doesn't hold, typically a license Moonbase
+            // Hub saved. Asked about once for this change of the file: its stamp is
+            // taken already.
+            Err(SdkError::UnverifiableSignature(_)) => {
+                // Not for the activation held here, which this instance can already
+                // verify: that is another build of the app, with keys this one
+                // doesn't share, storing its own copy. Swapping it would store one
+                // that build can't verify either, and the two would swap it back and
+                // forth. What the file says about the activation only skips the
+                // request; it unlocks nothing.
+                if self.inner().standing.held().is_some_and(|held| held.activation_id == on_disk.activation_id) {
+                    return;
+                }
+                match self.swap_changed_file(&on_disk.token, generation) {
+                    Some(swapped) => swapped,
+                    None => return,
+                }
+            }
             // Expired, bound elsewhere or tampered with: nothing this instance can use.
             Err(_) => return,
         };
@@ -1799,6 +1870,32 @@ impl<R: Runtime> Moonbase<R> {
         match not_covered {
             Some(not_covered) => self.adopt_not_covered(not_covered, generation),
             None => self.adopt_stored_license(stored, generation),
+        }
+    }
+
+    /// Swap a license another process stored that this app can't verify for one it
+    /// can, as startup does. The answer is stored while the file still holds the
+    /// license it replaces, and taken like any license found in the file. Without
+    /// one, nothing changes here: the next change to the file, or the next launch,
+    /// asks again.
+    fn swap_changed_file(&self, token: &str, generation: u64) -> Option<(License, Option<NotCoveredLicense>)> {
+        log::info!(
+            "moonbase: the license file holds a license signed with a key this app doesn't hold; asking Moonbase for one it can check"
+        );
+        // In turn with re-checks and add-on calls, so answers land in the order they
+        // reached the store.
+        let _turn = self.online_turn();
+        let store = self.0.licensing.store();
+        let still_stored = || self.is_current(generation) && stores_token(store, token);
+        match self.0.licensing.validate_token_online_with(token, still_stored) {
+            Ok(license) => Some((license, None)),
+            Err(SdkError::ReleaseNotCovered(refusal)) => refusal
+                .license()
+                .map(|license| (license.clone(), Some(NotCoveredLicense::from_refusal(&refusal, license)))),
+            Err(error) => {
+                log::warn!("moonbase: couldn't swap the stored license for one this app can check: {error}");
+                None
+            }
         }
     }
 

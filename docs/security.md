@@ -18,6 +18,11 @@ deliberately.
   embed. `none`, HMAC and
   anything else are refused, and so is a token that isn't strict compact JWS (base64url
   without padding), the same rules every Moonbase SDK follows.
+- **A license the app can't verify is asked about, never trusted.** A token for your
+  product whose signature no key you embed verifies, such as an RSA-signed one once
+  you leave the RSA key out, is sent to Moonbase once, and only its answer, verified on
+  the device like any other, can unlock anything. Nothing the unverified token says,
+  such as that it is offline or was checked recently, earns it a grace period.
 - **A license is bound to your product.** The `aud` claim must contain your product id,
   and if you set an account id the issuer must match too.
 - **A license is bound to one machine, and the binding is recomputed rather than read.**

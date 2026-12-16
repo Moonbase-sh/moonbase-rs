@@ -11,7 +11,7 @@ use crate::device_id::DeviceIdResolver;
 use crate::error::{Error, Result};
 use crate::fingerprint_spec::{DeviceIdSource, DeviceIdStamp, parse_device_id_stamp};
 use crate::release_access::{ReleaseAccess, ReleaseNotCovered};
-use crate::signing::{SigningKeySet, is_supported_algorithm};
+use crate::signing::{SignatureCheck, SigningKeySet, is_supported_algorithm};
 use crate::sub_product::sub_products_from_claim;
 use crate::time::{from_epoch_seconds, from_epoch_seconds_clamped, parse_iso8601_utc};
 use crate::types::{ActivationMethod, License, LicensingOptions, Product, User};
@@ -42,6 +42,13 @@ pub(crate) fn decode_jwt_json(encoded: &str, label: &str) -> Result<Value> {
     let bytes =
         base64url_decode(encoded).map_err(|error| invalid(format!("License token {label} is malformed: {error}")))?;
     serde_json::from_slice(&bytes).map_err(|error| invalid(format!("License token {label} is malformed: {error}")))
+}
+
+/// The activation a token says it is for, read without checking its signature.
+/// Only ever used to find a copy the app does verify, never to grant anything.
+pub(crate) fn claimed_activation_id(token: &str) -> Option<String> {
+    let [_, payload, _] = split_jwt(token).ok()?;
+    decode_jwt_json(payload, "payload").ok()?.get("id")?.as_str().map(str::to_owned)
 }
 
 fn has_audience(payload: &Value, expected: &str) -> bool {
@@ -285,7 +292,9 @@ impl LicenseValidator {
     /// Check a token on the device, with no network: its signature, audience,
     /// issuer, expiry, that it is bound to this device, and that it covers
     /// `application_version` (unless `enforce_release_access` is off), failing
-    /// with [`Error::ReleaseNotCovered`] when it doesn't.
+    /// with [`Error::ReleaseNotCovered`] when it doesn't. A well-formed token for
+    /// this product and account whose signature no key the app holds verifies
+    /// fails with [`Error::UnverifiableSignature`].
     pub fn validate_token(&self, token: &str) -> Result<License> {
         let license = self.validate(token, false)?;
         self.ensure_covers_application_version(&license)?;
@@ -344,10 +353,9 @@ impl LicenseValidator {
         if !header.get("alg").and_then(Value::as_str).is_some_and(is_supported_algorithm) {
             return Err(invalid("License token algorithm is not supported"));
         }
-        if !self.keys.verifies(token) {
-            return Err(invalid("License token signature is not valid"));
-        }
-
+        // Read before the signature is checked, but only ever to refuse: a token
+        // for another product or account is refused here, and never asked about
+        // as one whose signature alone failed.
         if !has_audience(&payload, &self.product_id) {
             return Err(invalid("License token audience does not match the configured product"));
         }
@@ -355,6 +363,13 @@ impl LicenseValidator {
             && payload.get("iss").and_then(Value::as_str) != Some(account_id.as_str())
         {
             return Err(invalid("License token issuer does not match the configured account"));
+        }
+        match self.keys.check(token) {
+            SignatureCheck::Verified => {}
+            SignatureCheck::NotVerified => {
+                return Err(Error::UnverifiableSignature("License token signature is not valid".into()));
+            }
+            SignatureCheck::Malformed => return Err(invalid("License token signature is malformed")),
         }
 
         let trial = require_boolish(&payload, "trial")?;

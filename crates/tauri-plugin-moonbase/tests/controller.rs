@@ -44,8 +44,12 @@ fn key_set(kid: &str) -> String {
 }
 
 fn signed(header: &Value, claims: &Value) -> String {
+    signed_by(SIGNING_KEY, header, claims)
+}
+
+fn signed_by(key: &[u8], header: &Value, claims: &Value) -> String {
     let input = format!("{}.{}", b64(header.to_string().as_bytes()), b64(claims.to_string().as_bytes()));
-    let key = RsaKeyPair::from_pkcs8(SIGNING_KEY).unwrap();
+    let key = RsaKeyPair::from_pkcs8(key).unwrap();
     let mut signature = vec![0; key.public().modulus_len()];
     key.sign(&RSA_PKCS1_SHA256, &SystemRandom::new(), input.as_bytes(), &mut signature).unwrap();
     format!("{input}.{}", b64(&signature))
@@ -618,6 +622,141 @@ fn an_unusable_lock_file_leaves_an_expiry_standing() {
     assert_eq!(state.status, Status::Unlicensed);
     assert_eq!(state.lock_reason, Some(LockReason::Expired));
     assert!(moonbase.sent().is_empty());
+}
+
+// -- A stored license the app can't verify ------------------------------------------
+//
+// Signed with a key the app was built without, as an RSA-signed license is in an app
+// whose key set leaves the RSA key out, or one Moonbase Hub saved. Moonbase answers
+// with one signed with the key the app holds.
+
+const OTHER_PUBLIC_KEY: &str = include_str!("fixtures/other-public.pem");
+const OTHER_KEY: &[u8] = include_bytes!("fixtures/other-private.pk8");
+
+fn signed_elsewhere(claims: &Value) -> String {
+    signed_by(OTHER_KEY, &json!({"alg": "RS256", "typ": "JWT"}), claims)
+}
+
+/// Put a license the app can't verify in the file, as another app or an earlier
+/// version would have.
+fn store_signed_elsewhere(dir: &Path, token: &str) {
+    let licensing = Licensing::builder(LicensingOptions::new("https://demo.moonbase.sh", "demo-app", OTHER_PUBLIC_KEY))
+        .device_id_resolver(Arc::new(StaticDeviceIdResolver::new("Test Device", "device-id")))
+        .transport(ScriptedMoonbase::new([]))
+        .build()
+        .unwrap();
+    let license = licensing.validate_token_local_allow_expired(token).unwrap();
+    FileLicenseStore::new(dir.join("license.mb")).store_local_license(&license).unwrap();
+}
+
+#[test]
+fn a_stored_license_the_app_cant_verify_is_swapped_at_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    store_signed_elsewhere(dir.path(), &signed_elsewhere(&claims()));
+    let answer = token(&claims());
+    let moonbase = ScriptedMoonbase::new([HttpResponse::new(200, answer.clone())]);
+    let app = app(dir.path(), moonbase.clone());
+
+    let state = settled(&app);
+    assert_eq!(state.status, Status::Licensed);
+    assert_eq!(app.moonbase().license().unwrap().token, answer);
+    let sent = moonbase.sent();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("/api/client/licenses/demo-app/validate"), "{}", sent[0]);
+    assert_eq!(stored_token(dir.path()), answer);
+}
+
+#[test]
+fn a_license_the_app_cant_verify_locks_as_unverified_offline_and_stays_for_the_next_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    // Validated moments ago, which says nothing until Moonbase vouches for it.
+    let stored = signed_elsewhere(&claims());
+    store_signed_elsewhere(dir.path(), &stored);
+    let moonbase = ScriptedMoonbase::new([]);
+    let app = app(dir.path(), moonbase.clone());
+
+    let state = settled(&app);
+    assert_eq!(state.status, Status::Unlicensed);
+    assert_eq!(state.lock_reason, Some(LockReason::Unverified));
+    assert_eq!(moonbase.sent().len(), 1);
+    assert_eq!(stored_token(dir.path()), stored);
+}
+
+#[test]
+fn a_license_the_app_cant_verify_locks_as_invalid_when_moonbase_refuses_it() {
+    let refused =
+        r#"{"title":"Invalid license","status":400,"detail":"License is not valid","errorType":"LicenseInvalid"}"#;
+    let revoked =
+        r#"{"title":"Revoked","status":400,"detail":"License has been revoked","errorType":"LicenseRevoked"}"#;
+    for answer in [refused, revoked] {
+        let dir = tempfile::tempdir().unwrap();
+        let stored = signed_elsewhere(&claims());
+        store_signed_elsewhere(dir.path(), &stored);
+        let moonbase = ScriptedMoonbase::new([HttpResponse::new(400, answer)]);
+        let app = app(dir.path(), moonbase.clone());
+
+        let state = settled(&app);
+        assert_eq!(state.status, Status::Unlicensed, "{answer}");
+        assert_eq!(state.lock_reason, Some(LockReason::Invalid), "{answer}");
+        assert_eq!(moonbase.sent().len(), 1, "{answer}");
+        // Kept, as any license refused at startup is: it can never unlock without
+        // Moonbase's answer.
+        assert_eq!(stored_token(dir.path()), stored, "{answer}");
+    }
+}
+
+#[test]
+fn a_license_the_app_cant_verify_locks_as_expired_when_moonbase_says_it_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    // A trial, it says, but nothing it says counts until Moonbase answers.
+    store_signed_elsewhere(dir.path(), &signed_elsewhere(&with(claims(), "trial", json!(true))));
+    let app = app(dir.path(), ScriptedMoonbase::new([HttpResponse::new(400, LICENSE_EXPIRED)]));
+
+    let state = settled(&app);
+    assert_eq!(state.status, Status::Unlicensed);
+    assert_eq!(state.lock_reason, Some(LockReason::Expired));
+    assert!(state.expired_trial.is_none());
+}
+
+#[test]
+fn a_license_the_app_cant_verify_stored_while_it_runs_is_swapped_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let answer = token(&claims());
+    let moonbase = ScriptedMoonbase::new([HttpResponse::new(200, answer.clone())]);
+    let app = app(dir.path(), moonbase.clone());
+    assert_eq!(settled(&app).status, Status::Unlicensed);
+
+    // Moonbase Hub, say, which saves RSA-signed licenses.
+    store_signed_elsewhere(dir.path(), &signed_elsewhere(&claims()));
+    wait_for(&app, "the watch to swap it", |state| state.status == Status::Licensed);
+
+    assert_eq!(app.moonbase().license().unwrap().token, answer);
+    assert_eq!(stored_token(dir.path()), answer);
+    // The answer it stored is taken as its own, not asked about again.
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(moonbase.sent().len(), 1);
+}
+
+#[test]
+fn the_license_held_here_stored_by_a_build_with_other_keys_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = token(&claims());
+    store(dir.path(), &held);
+    let moonbase = ScriptedMoonbase::new([]);
+    let app = app(dir.path(), moonbase.clone());
+    assert_eq!(settled(&app).status, Status::Licensed);
+
+    // Another build of the app, holding keys this one doesn't, refreshed it. Were
+    // each to swap the other's copy, they would rewrite the file back and forth.
+    let elsewhere = signed_elsewhere(&claims());
+    store_signed_elsewhere(dir.path(), &elsewhere);
+    std::thread::sleep(Duration::from_secs(5));
+
+    assert!(moonbase.sent().is_empty());
+    let state = app.moonbase().state();
+    assert_eq!(state.status, Status::Licensed);
+    assert_eq!(app.moonbase().license().unwrap().token, held);
+    assert_eq!(stored_token(dir.path()), elsewhere);
 }
 
 // -- Licenses that cover only some versions -----------------------------------------

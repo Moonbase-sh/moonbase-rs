@@ -184,9 +184,18 @@ fn invalid_tokens_are_rejected() {
         ("four parts", format!("{signed}.extra")),
         ("unsupported algorithm", make_token_with(Signer::Moonbase, &claims(), &json!({"alg": "HS256"}))),
         ("algorithm none", make_token_with(Signer::Moonbase, &claims(), &json!({"alg": "none"}))),
-        ("wrong signature", make_token_with(Signer::SomeoneElse, &claims(), &rs256)),
         ("wrong audience", make_token(&with(claims(), "aud", json!("other-product")))),
         ("wrong issuer", make_token(&with(claims(), "iss", json!("other-tenant")))),
+        // Read before the signature, so neither is mistaken for a license signed
+        // with a key the app doesn't hold.
+        (
+            "wrong audience, signed elsewhere",
+            make_token_with(Signer::SomeoneElse, &with(claims(), "aud", json!("other-product")), &rs256),
+        ),
+        (
+            "wrong issuer, signed elsewhere",
+            make_token_with(Signer::SomeoneElse, &with(claims(), "iss", json!("other-tenant")), &rs256),
+        ),
         ("unknown activation method", make_token(&with(claims(), "method", json!("Sideways")))),
         (
             "malformed legacy validation timestamp",
@@ -196,14 +205,26 @@ fn invalid_tokens_are_rejected() {
         ("missing claim", make_token(&without(claims(), "l:id"))),
         ("non-integer iat", make_token(&with(claims(), "iat", json!(1.5)))),
         ("properties not an object", make_token(&with(claims(), "p:properties", json!([1])))),
+    ];
+    for (case, token) in cases {
+        let error = validator().validate_token(&token).unwrap_err();
+        assert!(matches!(error, Error::LicenseInvalid(_)), "{case}: {error:?}");
+    }
+
+    // A signature alone that no key the app holds verifies: as invalid, but one
+    // Moonbase can be asked about.
+    let unverifiable: Vec<(&str, String)> = vec![
+        ("wrong signature", make_token_with(Signer::SomeoneElse, &claims(), &rs256)),
         ("tampered payload", {
             let parts: Vec<&str> = signed.split('.').collect();
             format!("{}.{}.{}", parts[0], b64url(with(claims(), "trial", json!(true)).to_string().as_bytes()), parts[2])
         }),
     ];
-    for (case, token) in cases {
+    for (case, token) in unverifiable {
         let error = validator().validate_token(&token).unwrap_err();
-        assert!(matches!(error, Error::LicenseInvalid(_)), "{case}: {error:?}");
+        assert!(matches!(error, Error::UnverifiableSignature(_)), "{case}: {error:?}");
+        assert!(error.is_license_invalid(), "{case}");
+        assert_eq!(error.error_type(), moonbase::ErrorType::LicenseInvalid, "{case}");
     }
 
     let audience_list = with(claims(), "aud", json!(["other", "demo-app"]));
